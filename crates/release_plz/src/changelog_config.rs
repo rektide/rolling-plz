@@ -171,9 +171,9 @@ where
 }
 
 pub fn to_git_cliff_config(cfg: ChangelogCfg) -> anyhow::Result<git_cliff_core::config::Config> {
-    let default_changelog_config = release_plz_core::default_changelog_config(cfg.header);
+    let default_changelog_config = rolling_plz_core::default_changelog_config(cfg.header);
     // The PR link only affects the default commit preprocessors, which aren't used here.
-    let default_git_config = release_plz_core::default_git_config(None);
+    let default_git_config = rolling_plz_core::default_git_config(None);
     Ok(git_cliff_core::config::Config {
         changelog: ChangelogConfig {
             body: cfg.body.unwrap_or(default_changelog_config.body),

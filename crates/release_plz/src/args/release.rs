@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use clap::builder::NonEmptyStringValueParser;
-use release_plz_core::ReleaseRequest;
+use rolling_plz_core::ReleaseRequest;
 use secrecy::SecretString;
 
 use crate::config::Config;
@@ -84,7 +84,7 @@ impl Release {
         let git_release = if let Some(git_token) = &self.git_token {
             let git_token = SecretString::from(git_token.clone());
             let repo_url = self.get_repo_url(config)?;
-            let release = release_plz_core::GitRelease {
+            let release = rolling_plz_core::GitRelease {
                 forge: git_forge(repo_url, git_token, self.forge, "create release")?,
             };
             Some(release)
@@ -206,7 +206,7 @@ mod tests {
             .release_request(&config, fake_metadata())
             .unwrap();
         let pkg_config = request.get_package_config("aaa");
-        let expected = release_plz_core::ReleaseConfig::default();
+        let expected = rolling_plz_core::ReleaseConfig::default();
         assert_eq!(pkg_config, expected);
         assert!(pkg_config.git_release().is_enabled());
     }

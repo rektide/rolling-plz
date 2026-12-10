@@ -1,5 +1,5 @@
 use cargo_metadata::{Metadata, camino::Utf8Path};
-use release_plz_core::GitPr;
+use rolling_plz_core::GitPr;
 
 pub mod cmd;
 mod fake_utils;
@@ -48,7 +48,7 @@ pub fn release_pr_stdout(pr: &GitPr, package: &str, version: &str) -> String {
 
 pub fn assert_cargo_semver_checks_is_installed() {
     assert!(
-        release_plz_core::semver_check::is_cargo_semver_checks_installed(),
+        rolling_plz_core::semver_check::is_cargo_semver_checks_installed(),
         "cargo-semver-checks is not installed. Please install it to run tests: https://github.com/obi1kenobi/cargo-semver-checks"
     );
 }

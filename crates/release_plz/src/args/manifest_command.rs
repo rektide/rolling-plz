@@ -3,7 +3,7 @@ use std::path::Path;
 use anyhow::Context as _;
 use cargo_metadata::camino::Utf8PathBuf;
 use cargo_utils::CARGO_TOML;
-use release_plz_core::fs_utils::{current_directory, to_utf8_path};
+use rolling_plz_core::fs_utils::{current_directory, to_utf8_path};
 
 /// Command that acts on a manifest.
 pub trait ManifestCommand {

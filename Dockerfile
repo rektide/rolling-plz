@@ -18,7 +18,7 @@ COPY --from=planner /app/recipe.json recipe.json
 RUN cargo chef cook --release --recipe-path recipe.json
 # Build application
 COPY . .
-RUN cargo build --release --locked --bin release-plz
+RUN cargo build --release --locked --bin rolling-plz
 
 FROM debian:trixie-slim AS runner
 
@@ -97,5 +97,11 @@ RUN set -eux; \
     rustup --version; \
     cargo --version; \
     rustc --version;
-COPY --from=builder /app/target/release/release-plz /usr/local/bin
-ENTRYPOINT ["release-plz"]
+LABEL org.opencontainers.image.title="rolling-plz" \
+    org.opencontainers.image.description="Fork of release-plz with sparse rolling version groups" \
+    org.opencontainers.image.source="https://github.com/rektide/rolling-plz" \
+    org.opencontainers.image.vendor="superbfowle.at" \
+    org.opencontainers.image.authors="superbfowle.at"
+
+COPY --from=builder /app/target/release/rolling-plz /usr/local/bin
+ENTRYPOINT ["rolling-plz"]

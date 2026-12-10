@@ -31,9 +31,10 @@ const HELP_STYLES: Styles = Styles::styled()
     .placeholder(SECONDARY_COLOR.on_default())
     .literal(SECONDARY_COLOR.on_default());
 
-/// Release-plz manages versioning, changelogs, and releases for Rust projects.
+/// Rolling-plz manages versioning, changelogs, and releases for Rust projects,
+/// including sparse rolling version groups.
 ///
-/// See the Release-plz website for more information <https://release-plz.dev/>.
+/// See <https://github.com/rektide/rolling-plz> for more information.
 #[derive(clap::Parser, Debug)]
 #[command(version, author, styles = HELP_STYLES)]
 pub struct CliArgs {
@@ -45,8 +46,8 @@ pub struct CliArgs {
     /// `-v` adds verbosity to logs.
     /// `-vv` adds verbosity and sets the log level to DEBUG.
     /// `-vvv` adds verbosity and sets the log level to TRACE.
-    /// To change the log level without setting verbosity, use the `RELEASE_PLZ_LOG`
-    /// environment variable. E.g. `RELEASE_PLZ_LOG=DEBUG`.
+    /// To change the log level without setting verbosity, use the `ROLLING_PLZ_LOG`
+    /// (or `RELEASE_PLZ_LOG`) environment variable. E.g. `ROLLING_PLZ_LOG=DEBUG`.
     #[arg(
         short,
         long,
@@ -89,26 +90,26 @@ pub enum Command {
     Release(Release),
     /// Generate command autocompletions for various shells.
     GenerateCompletions(GenerateCompletions),
-    /// Check if a newer version of release-plz is available.
+    /// Check if a newer version of rolling-plz is available.
     CheckUpdates,
-    /// Write the JSON schema of the release-plz.toml configuration
+    /// Write the JSON schema of the rolling-plz.toml / release-plz.toml configuration
     /// to .schema/latest.json
     GenerateSchema,
-    /// Initialize release-plz for the current GitHub repository.
+    /// Initialize rolling-plz for the current GitHub repository.
     ///
     /// Stores the necessary tokens in the GitHub repository secrets and generates the
-    /// release-plz.yml GitHub Actions workflow file.
+    /// rolling-plz.yml GitHub Actions workflow file.
     Init(Init),
     /// Edit the version of a package in Cargo.toml and changelog.
     ///
     /// Specify a version with the syntax `<package_name>@<version>`.
-    /// E.g. `release-plz set-version my-crate@1.2.3`.
+    /// E.g. `rolling-plz set-version my-crate@1.2.3`.
     ///
     /// Seperate versions with a space to set multiple versions.
-    /// E.g. `release-plz set-version my-crate1@0.1.2 my-crate2@0.2.0`.
+    /// E.g. `rolling-plz set-version my-crate1@0.1.2 my-crate2@0.2.0`.
     ///
     /// For single package projects, you can omit `<package_name>@`.
-    /// E.g. `release-plz set-version 1.2.3`.
+    /// E.g. `rolling-plz set-version 1.2.3`.
     ///
     /// In workspaces with `workspace.package.version`, omitting `<package_name>@` updates
     /// the workspace version and the changelogs of all packages inheriting it.

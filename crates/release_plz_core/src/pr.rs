@@ -37,7 +37,7 @@ pub const DEFAULT_PR_BODY_TEMPLATE: &str = r#"
 </p></details>
 {% endif %}
 ---
-This PR was generated with [release-plz](https://github.com/release-plz/release-plz/)."#;
+This PR was generated with [rolling-plz](https://github.com/rektide/rolling-plz/)."#;
 
 #[derive(Debug)]
 pub struct Pr {

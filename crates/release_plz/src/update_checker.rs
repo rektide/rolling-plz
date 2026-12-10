@@ -2,8 +2,15 @@ use anyhow::Context;
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
-pub struct ClientResponse {
-    pub tag_name: String,
+struct CratesIoResponse {
+    #[serde(rename = "crate")]
+    krate: CrateInfo,
+}
+
+#[derive(Debug, Deserialize)]
+struct CrateInfo {
+    max_stable_version: Option<String>,
+    max_version: String,
 }
 
 pub async fn check_update() -> anyhow::Result<()> {
@@ -12,50 +19,56 @@ pub async fn check_update() -> anyhow::Result<()> {
         .await
         .context("error while checking for updates")?;
     if latest_version == CURRENT_VERSION {
-        println!("Your release-plz version ({CURRENT_VERSION}) is up to date");
+        println!("Your rolling-plz version ({CURRENT_VERSION}) is up to date");
     } else {
         println!(
-            "Your release-plz version is {CURRENT_VERSION}. A newer version ({latest_version}) is available at https://github.com/release-plz/release-plz"
+            "Your rolling-plz version is {CURRENT_VERSION}. A newer version ({latest_version}) is available at https://crates.io/crates/rolling-plz"
         );
     }
     Ok(())
 }
 
 async fn get_latest_version() -> anyhow::Result<String> {
-    let client = release_plz_core::http_client::http_client_builder()
+    let client = rolling_plz_core::http_client::http_client_builder()
         .build()
-        .context("can't build GitHub client")?;
+        .context("can't build HTTP client")?;
     let client_response = client
-        .get("https://api.github.com/repos/release-plz/release-plz/releases/latest")
+        .get("https://crates.io/api/v1/crates/rolling-plz")
         .send()
         .await
-        .context("error while sending request")?;
+        .context("error while sending request")?
+        .error_for_status()
+        .context("crates.io returned an error status")?;
 
-    let tag_name = client_response
-        .json::<ClientResponse>()
+    let body = client_response
+        .text()
         .await
-        .ok()
-        .context("can't parse response")?
-        .tag_name;
+        .context("can't read response body")?;
 
-    extract_version(&tag_name)
-        .with_context(|| {
-            format!("can't extract latest release-plz version from tag name {tag_name}")
-        })
-        .map(std::string::ToString::to_string)
+    extract_latest_version(&body)
 }
 
-fn extract_version(tag: &str) -> Option<&str> {
-    tag.strip_prefix("release-plz-v")
+fn extract_latest_version(body: &str) -> anyhow::Result<String> {
+    let response: CratesIoResponse = serde_json::from_str(body).context("can't parse response")?;
+    Ok(response
+        .krate
+        .max_stable_version
+        .unwrap_or(response.krate.max_version))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::extract_version;
+    use super::extract_latest_version;
 
     #[test]
-    fn version_is_extracted() {
-        let tag = "release-plz-v0.2.37";
-        assert_eq!(extract_version(tag), Some("0.2.37"));
+    fn stable_version_is_extracted() {
+        let json = r#"{"crate":{"max_stable_version":"0.5.1","max_version":"0.6.0-alpha.1"}}"#;
+        assert_eq!(extract_latest_version(json).unwrap(), "0.5.1");
+    }
+
+    #[test]
+    fn max_version_fallback_is_extracted() {
+        let json = r#"{"crate":{"max_stable_version":null,"max_version":"0.5.0-rc.1"}}"#;
+        assert_eq!(extract_latest_version(json).unwrap(), "0.5.0-rc.1");
     }
 }

@@ -1,11 +1,11 @@
 [package]
-name = "release_plz_core"
-version = "0.44.0"
+name = "rolling_plz_core"
+version = "0.1.0"
 edition.workspace = true
-description = "Update version and changelog based on semantic versioning and conventional commits"
-repository = "https://github.com/release-plz/release-plz/tree/main/crates/release_plz_core"
+description = "Core library for rolling-plz, a fork of release-plz with sparse rolling version groups"
+repository = "https://github.com/rektide/rolling-plz/tree/main/crates/release_plz_core"
 license.workspace = true
-keywords = ["release", "please", "semver", "conventional", "commits"]
+keywords = ["release", "please", "rolling", "semver", "conventional"]
 categories = ["development-tools"]
 
 [lints]

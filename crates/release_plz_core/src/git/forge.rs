@@ -759,7 +759,7 @@ impl GitClient {
                         ))
                     }
                     Some(StatusCode::UNPROCESSABLE_ENTITY) => {
-                        err.context("Please open a GitHub issue: https://github.com/release-plz/release-plz/issues")
+                        err.context("Please open a GitHub issue: https://github.com/rektide/rolling-plz/issues")
                     }
                     _ => {
                         err.context("HTTP response contained no status code when creating label")

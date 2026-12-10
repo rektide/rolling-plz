@@ -3,7 +3,7 @@ use cargo_metadata::camino::Utf8Path;
 #[test]
 fn workspace_package_ignores_nonmembers_with_the_same_name() {
     let fixture = Utf8Path::new("../../tests/fixtures/set-version-in-workspace");
-    let directory = release_plz_core::copy_to_temp_dir(fixture).unwrap();
+    let directory = rolling_plz_core::copy_to_temp_dir(fixture).unwrap();
     let manifest = directory.path().join("set-version-in-workspace/Cargo.toml");
     let mut metadata = cargo_utils::get_manifest_metadata(&manifest).unwrap();
     let member = cargo_utils::workspace_package(&metadata, "one")

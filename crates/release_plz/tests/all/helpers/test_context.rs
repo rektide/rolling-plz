@@ -8,7 +8,7 @@ use cargo_metadata::{
 };
 use cargo_utils::{CARGO_TOML, LocalManifest, cargo_registries_token_env_var_name};
 use git_cmd::Repo;
-use release_plz_core::{
+use rolling_plz_core::{
     DEFAULT_BRANCH_PREFIX, GitClient, GitForge, GitPr, Gitea, PackageDownloader, Pr, RepoUrl,
     fs_utils::{Utf8TempDir, canonicalize_utf8},
 };

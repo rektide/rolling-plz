@@ -1,4 +1,4 @@
-name: Build Develop Docker image
+name: Build Develop Container Image
 
 on:
   push:
@@ -13,11 +13,11 @@ concurrency:
 
 jobs:
   build-and-push:
-    name: Build and Push dev Docker Image
-    uses: $/.github/workflows/docker-build.yml
-    secrets:
-      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+    name: Build and Push dev Container Image
+    uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
     with:
       tags: |
         type=ref,event=branch

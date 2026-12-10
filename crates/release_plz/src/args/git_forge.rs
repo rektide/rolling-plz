@@ -1,5 +1,5 @@
 use clap::ValueEnum;
-use release_plz_core::{ForgeType, GitForge, GitHub, GitLab, Gitea, RepoUrl};
+use rolling_plz_core::{ForgeType, GitForge, GitHub, GitLab, Gitea, RepoUrl};
 use secrecy::SecretString;
 
 #[derive(ValueEnum, Clone, Copy, Debug, Eq, PartialEq)]

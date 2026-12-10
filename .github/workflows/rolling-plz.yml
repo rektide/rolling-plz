@@ -1,0 +1,88 @@
+name: Rolling-plz
+
+on:
+  push:
+    branches:
+      - main
+
+permissions: {}
+
+jobs:
+  rolling-plz-release:
+    name: Rolling-plz release
+    runs-on: ubuntu-26.04
+    if: ${{ github.repository == 'rektide/rolling-plz' }}
+    environment: rolling-plz
+    permissions:
+      contents: write
+      id-token: write # Required for crates.io trusted publishing
+    outputs:
+      released: ${{ steps.release.outputs.released }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      - name: Build rolling-plz
+        run: cargo build --release --locked --bin rolling-plz
+      - name: Run rolling-plz release
+        id: release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          output=$(./target/release/rolling-plz release --git-token "$GITHUB_TOKEN" --output json)
+          printf '%s\n' "$output"
+          releases_count=$(printf '%s' "$output" | jq '.releases | length')
+          echo "released=${releases_count}" >> "$GITHUB_OUTPUT"
+      - name: Advance floating rolling tag
+        if: steps.release.outputs.released != '0'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git tag -f rolling HEAD
+          auth=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" \
+            push --force origin refs/tags/rolling
+
+  publish-container:
+    name: Publish rolling container image
+    needs: rolling-plz-release
+    if: needs.rolling-plz-release.outputs.released != '0'
+    uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      tags: |
+        type=raw,value=rolling
+        type=raw,value=latest
+        type=sha
+
+  rolling-plz-pr:
+    name: Rolling-plz PR
+    runs-on: ubuntu-26.04
+    if: ${{ github.repository == 'rektide/rolling-plz' }}
+    environment: rolling-plz
+    permissions:
+      contents: write
+      pull-requests: write
+    concurrency:
+      group: rolling-plz-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      - name: Build rolling-plz
+        run: cargo build --release --locked --bin rolling-plz
+      - name: Run rolling-plz release-pr
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./target/release/rolling-plz release-pr --git-token "$GITHUB_TOKEN"

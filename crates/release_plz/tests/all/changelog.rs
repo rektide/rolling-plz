@@ -1,6 +1,6 @@
 use std::fmt::Write as _;
 
-use release_plz_core::fs_utils::Utf8TempDir;
+use rolling_plz_core::fs_utils::Utf8TempDir;
 
 use crate::helpers::{
     package::{PackageType, TestPackage},
@@ -140,7 +140,7 @@ owner: {username}, repo: {package}, link: https://localhost:3000/{username}/{pac
 </p></details>
 
 ---
-This PR was generated with [release-plz](https://github.com/release-plz/release-plz/).",
+This PR was generated with [rolling-plz](https://github.com/rektide/rolling-plz/).",
     );
     assert_eq!(
         open_pr.body.as_ref().unwrap().trim(),

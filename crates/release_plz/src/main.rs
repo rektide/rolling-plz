@@ -8,7 +8,7 @@ mod update_checker;
 
 use args::OutputType;
 use clap::Parser;
-use release_plz_core::ReleaseRequest;
+use rolling_plz_core::ReleaseRequest;
 use serde::Serialize;
 use tracing::error;
 
@@ -32,7 +32,7 @@ async fn run(args: CliArgs) -> anyhow::Result<()> {
             let cargo_metadata = cmd_args.cargo_metadata()?;
             let config = cmd_args.config.load()?;
             let update_request = cmd_args.update_request(&config, cargo_metadata)?;
-            let (packages_update, _temp_repo) = release_plz_core::update(&update_request).await?;
+            let (packages_update, _temp_repo) = rolling_plz_core::update(&update_request).await?;
             println!("{}", packages_update.summary());
         }
         Command::ReleasePr(cmd_args) => {
@@ -43,7 +43,7 @@ async fn run(args: CliArgs) -> anyhow::Result<()> {
             let cargo_metadata = cmd_args.update.cargo_metadata()?;
             let config = cmd_args.update.config.load()?;
             let request = cmd_args.release_pr_req(&config, cargo_metadata)?;
-            let release_pr = release_plz_core::release_pr(&request).await?;
+            let release_pr = rolling_plz_core::release_pr(&request).await?;
             if let Some(output_type) = cmd_args.output {
                 let prs = match release_pr {
                     Some(pr) => vec![pr],
@@ -60,7 +60,7 @@ async fn run(args: CliArgs) -> anyhow::Result<()> {
             let config = cmd_args.config.load()?;
             let cmd_args_output = cmd_args.output;
             let request: ReleaseRequest = cmd_args.release_request(&config, cargo_metadata)?;
-            let output = release_plz_core::release(&request)
+            let output = rolling_plz_core::release(&request)
                 .await?
                 .unwrap_or_default();
             if let Some(output_type) = cmd_args_output {
@@ -74,7 +74,7 @@ async fn run(args: CliArgs) -> anyhow::Result<()> {
         Command::SetVersion(cmd_args) => {
             let config = cmd_args.config.load()?;
             let request = cmd_args.set_version_request(&config)?;
-            release_plz_core::set_version::set_version(&request)?;
+            rolling_plz_core::set_version::set_version(&request)?;
         }
     }
     Ok(())

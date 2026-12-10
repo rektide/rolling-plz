@@ -1,6 +1,6 @@
 use cargo_metadata::camino::{Utf8Path, Utf8PathBuf};
 use cargo_utils::CARGO_TOML;
-use release_plz_core::{CHANGELOG_FILENAME, copy_to_temp_dir, fs_utils::Utf8TempDir};
+use rolling_plz_core::{CHANGELOG_FILENAME, copy_to_temp_dir, fs_utils::Utf8TempDir};
 
 use crate::helpers::{assert_locked_versions, test_context::run_set_version};
 
@@ -90,7 +90,7 @@ fn set_version_updates_target_dependencies_and_unused_workspace_templates() {
 #[test]
 fn set_version_updates_dependencies_with_metadata_from_original_workspace() {
     let (_temp_dir, project_dir) = copy_fixture("set-version-in-workspace");
-    let project_dir = release_plz_core::fs_utils::canonicalize_utf8(&project_dir).unwrap();
+    let project_dir = rolling_plz_core::fs_utils::canonicalize_utf8(&project_dir).unwrap();
     let two_path = project_dir.join("crates/two/Cargo.toml");
     let two = fs_err::read_to_string(&two_path).unwrap();
     fs_err::write(
@@ -104,7 +104,7 @@ fn set_version_updates_dependencies_with_metadata_from_original_workspace() {
     let mut packages: Vec<_> = cargo_utils::workspace_members(&metadata).unwrap().collect();
     let copied = copy_to_temp_dir(&project_dir).unwrap();
     let copied_dir = copied.path().join(project_dir.file_name().unwrap());
-    let copied_dir = release_plz_core::fs_utils::canonicalize_utf8(&copied_dir).unwrap();
+    let copied_dir = rolling_plz_core::fs_utils::canonicalize_utf8(&copied_dir).unwrap();
     // Match release-pr: relocate the manifests while dependency paths in the
     // metadata still refer to the original checkout.
     for package in &mut packages {
@@ -119,7 +119,7 @@ fn set_version_updates_dependencies_with_metadata_from_original_workspace() {
             .collect();
         let version =
             cargo_metadata::semver::Version::new(0, 1, if include_updated { 1 } else { 2 });
-        release_plz_core::set_version(
+        rolling_plz_core::set_version(
             &packages,
             &copied_dir.join("crates/one"),
             &version,

@@ -5,7 +5,7 @@ use cargo_metadata::camino::Utf8Path;
 use chrono::NaiveDate;
 use clap::builder::NonEmptyStringValueParser;
 use git_cliff_core::config::Config as GitCliffConfig;
-use release_plz_core::{
+use rolling_plz_core::{
     ChangelogRequest, ForgeType, RepoUrl, fs_utils::to_utf8_path, update_request::UpdateRequest,
 };
 use secrecy::SecretString;
@@ -274,7 +274,7 @@ impl Update {
 /// This function validates that the Cargo.lock file is not both ignored and committed,
 /// since this causes issues.
 fn check_if_cargo_lock_is_ignored_and_committed(local_manifest: &Utf8Path) -> anyhow::Result<()> {
-    let repo_path = release_plz_core::root_repo_path(local_manifest)?;
+    let repo_path = rolling_plz_core::root_repo_path(local_manifest)?;
     let cargo_lock_path = local_manifest.with_file_name("Cargo.lock");
 
     let is_cargo_lock_ignored = git_cmd::is_file_ignored(&repo_path, &cargo_lock_path);
@@ -320,6 +320,6 @@ mod tests {
             .update_request(&config, fake_metadata())
             .unwrap();
         let pkg_config = req.get_package_config("aaa");
-        assert_eq!(pkg_config, release_plz_core::PackageUpdateConfig::default());
+        assert_eq!(pkg_config, rolling_plz_core::PackageUpdateConfig::default());
     }
 }

@@ -1,4 +1,4 @@
-use release_plz_core::ReleasePrRequest;
+use rolling_plz_core::ReleasePrRequest;
 
 use crate::config::Config;
 
@@ -38,7 +38,7 @@ impl ReleasePr {
 
 #[cfg(test)]
 mod tests {
-    use release_plz_core::RepoUrl;
+    use rolling_plz_core::RepoUrl;
 
     const GITHUB_COM: &str = "github.com";
 

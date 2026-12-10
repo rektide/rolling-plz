@@ -1,4 +1,4 @@
-use release_plz_core::{PackageDownloader, fs_utils::Utf8TempDir};
+use rolling_plz_core::{PackageDownloader, fs_utils::Utf8TempDir};
 use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
 
 use crate::helpers::{TEST_REGISTRY, TEST_SPARSE_REGISTRY, test_context::TestContext};

@@ -13,7 +13,7 @@ impl GenerateCompletions {
         clap_complete::generate(
             self.shell,
             &mut super::CliArgs::command(),
-            "release-plz",
+            "rolling-plz",
             &mut std::io::stdout(),
         );
     }

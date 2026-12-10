@@ -1,13 +1,12 @@
 [package]
-name = "release-plz"
-version = "0.5.0"
+name = "rolling-plz"
+version = "0.1.0"
 edition.workspace = true
-description = "Update version and changelog based on semantic versioning and conventional commits"
-repository = "https://github.com/release-plz/release-plz"
-homepage = "https://release-plz.dev/"
+description = "Fork of release-plz with sparse rolling version groups: update versions and changelogs based on semantic versioning and conventional commits"
+repository = "https://github.com/rektide/rolling-plz"
 license.workspace = true
 readme = "../../README.md"
-keywords = ["release", "please", "semver", "conventional", "commits"]
+keywords = ["release", "please", "rolling", "semver", "conventional"]
 categories = ["command-line-utilities", "development-tools"]
 
 [lints]
@@ -17,11 +16,11 @@ workspace = true
 default = ["docker-tests", "all-static"]
 # Run tests that need a docker runtime to be executed
 docker-tests = []
-all-static = ["release_plz_core/all-static"]
+all-static = ["rolling_plz_core/all-static"]
 
 [dependencies]
 git_cmd = { path = "../git_cmd", version = "0.9.2" }
-release_plz_core = { path = "../release_plz_core", version = "0.44.0", default-features = false }
+rolling_plz_core = { path = "../release_plz_core", version = "0.1.0", default-features = false }
 cargo_utils = { path = "../cargo_utils", version = "0.4" }
 
 anyhow.workspace = true
@@ -57,13 +56,3 @@ tempfile.workspace = true
 tokio = { workspace = true, features = ["io-util", "net", "sync", "time"] }
 toml_edit.workspace = true
 wiremock.workspace = true
-
-[package.metadata.binstall]
-pkg-url = "{ repo }/releases/download/release-plz-v{ version }/{ name }-{ target }{ archive-suffix }"
-pkg-fmt = "tgz"
-
-[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
-pkg-fmt = "zip"
-
-[package.metadata.binstall.overrides.aarch64-pc-windows-msvc]
-pkg-fmt = "zip"

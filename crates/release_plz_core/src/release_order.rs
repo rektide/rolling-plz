@@ -114,8 +114,8 @@ mod tests {
                 "git_cmd",
                 "test_logs",
                 "next_version",
-                "release_plz_core",
-                "release-plz"
+                "rolling_plz_core",
+                "rolling-plz"
             ]
         );
     }

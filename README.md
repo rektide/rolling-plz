@@ -1,87 +1,80 @@
-https://github.com/user-attachments/assets/99e9941b-f47c-4c18-aac2-6dbad412f0e7
+# rolling-plz
 
-[![Crates.io](https://img.shields.io/crates/v/release-plz.svg)](https://crates.io/crates/release-plz)
-[![CI](https://github.com/release-plz/release-plz/workflows/CI/badge.svg)](https://github.com/release-plz/release-plz/actions)
-[![Docker](https://badgen.net/badge/icon/docker?icon=docker&label)](https://hub.docker.com/r/marcoieni/release-plz)
+[![Crates.io](https://img.shields.io/crates/v/rolling-plz.svg)](https://crates.io/crates/rolling-plz)
+[![CI](https://github.com/rektide/rolling-plz/workflows/CI/badge.svg)](https://github.com/rektide/rolling-plz/actions)
 
-Release-plz helps you release your Rust packages by automating:
+`rolling-plz` is a fork of [release-plz](https://github.com/release-plz/release-plz) that adds support for **sparse rolling version groups** (`rolling_version_group`) and installs cleanly alongside upstream `release-plz`.
+
+Like upstream `release-plz`, `rolling-plz` automates Rust releases:
 
 - CHANGELOG generation (with [git-cliff](https://git-cliff.org)).
-- Creation of GitHub/Gitea/GitLab releases.
 - Publishing to a cargo registry (`crates.io` by default).
-- Version bumps in `Cargo.toml`.
+- Version bumps in `Cargo.toml` based on [Conventional Commits](https://www.conventionalcommits.org/) and [cargo-semver-checks](https://github.com/obi1kenobi/cargo-semver-checks).
+- Release Pull Requests that stay up-to-date as commits land.
 
-Release-plz updates your packages with a release Pull Request based on:
+## What `rolling-plz` adds
 
-- Your git history, following [Conventional commits](https://www.conventionalcommits.org/).
-- API breaking changes (detected by [cargo-semver-checks](https://github.com/obi1kenobi/cargo-semver-checks)).
+### Sparse `rolling_version_group`
 
-## 🤔 What's a Release PR?
+Configure `rolling_version_group = "<group>"` in `[workspace]` or `[[package]]` (in `rolling-plz.toml` or `release-plz.toml`):
 
-Release-plz maintains Release PRs, keeping them up-to-date as you merge additional commits. When you're
-ready to create a release, simply merge the release PR.
+- Anchors each rolling group's shared version counter at the highest current version among its releasable members.
+- Advances the shared counter using the highest bump kind among changed members (or a patch bump for external dependency updates).
+- Rolls changed members and their direct or transitive dependents in the same rolling group to the new shared version, updating dependency requirements (including `[workspace.dependencies]`).
+- Leaves untouched non-dependent members at their existing version.
 
-![pr](website/docs/assets/pr.png)
+See [website/docs/config.md](website/docs/config.md) for full configuration details.
 
-When you merge the Release PR (or when you edit the `Cargo.toml` versions by yourself),
-release-plz:
+## Distribution
 
-- Creates a git tag named `<package_name>-v<version>` (e.g. `tokio-v1.8.1`).
-- Publishes the package to the cargo registry by running `cargo publish`.
-- Publishes a GitHub/Gitea/GitLab release based on the git tag.
+`rolling-plz` is distributed via **crates.io**, **GHCR container images**, and the floating **`rolling`** git tag. GitHub Releases are intentionally not used.
 
-## 📚 Docs
+### Crates.io
 
-Learn how to use release-plz in the [docs](https://release-plz.dev/).
+```bash
+cargo install --locked rolling-plz
+```
 
-## 🤖 Running release-plz
+### Floating `rolling` git tag
 
-There are two ways to run release-plz:
+```bash
+cargo install --locked --git https://github.com/rektide/rolling-plz --tag rolling rolling-plz
+```
 
-- [GitHub Action](https://release-plz.dev/docs/github): Run Release-plz from CI. The action both updates and releases your packages.
-- [CLI](https://release-plz.dev/docs/usage): Run release-plz from your terminal or other CI systems (Gitea and GitLab supported).
+### Container image (GHCR)
 
-## 🤝 Sponsors
+Multi-platform container images (`linux/amd64`, `linux/arm64`) are published to GHCR with OCI owner/vendor `superbfowle.at`:
 
-Release-plz is supported by:
+```bash
+docker pull ghcr.io/rektide/rolling-plz:rolling
+docker run --rm -v "$PWD:/app" -w /app ghcr.io/rektide/rolling-plz:rolling update
+```
 
-<a href="https://encore.dev/?utm_source=release-plz&utm_medium=sponsorship&utm_content=readme"><img src="website/static/img/sponsors/encore.svg" alt="Encore" height="40"></a>
+## Configuration
 
-Want to support release-plz too? [Become a sponsor](https://github.com/sponsors/release-plz). ❤️
+`rolling-plz` checks configuration files in this order when `--config` is not passed:
 
-## 💖 Users
+1. `rolling-plz.toml`
+2. `.rolling-plz.toml`
+3. `.config/rolling-plz.toml`
+4. `release-plz.toml`
+5. `.release-plz.toml`
+6. `.config/release-plz.toml`
 
-Here you can find the public repositories using the release-plz GitHub action in CI:
+Log filtering checks `ROLLING_PLZ_LOG`, then `RELEASE_PLZ_LOG`, then `RUST_LOG`.
 
-- GitHub search [1](https://github.com/search?type=code&q=path%3A*.yml+OR+path%3A*.yaml+MarcoIeni%2Frelease-plz-action%40)
-  and [2](https://github.com/search?type=code&q=path%3A*.yml+OR+path%3A*.yaml+release-plz%2Faction%40)
-- Dependency graph [1](https://github.com/release-plz/action/network/dependents?package_id=UGFja2FnZS0zMDY0NDU2NDU0)
-  and [2](https://github.com/release-plz/action/network/dependents?package_id=UGFja2FnZS01NTY5MDk1NDUw)
+## Fork workflow & conventions
 
-## 📽️ RustLab 23 talk
+- **Isolated feature branches:** Each fork feature lives on its own branch based directly on upstream `main@origin` (rather than stacked linearly) and is re-integrated onto `main` via merge commits as work progresses.
+- **Versioning:** `rolling-plz` and `rolling_plz_core` start at `0.1.0` and generally follow upstream's major/minor/patch bumps locally when tracking upstream `main`.
+- **Floating tag:** `rolling` tracks the latest rolling-plz release (both git tag and container image tag).
+- **Achievement bookmarks (jj):** Named `<feature>-<subfeature?>-<YYYYMMDD>` (for example, `rolling-version-group-20261209`, `rolling-plz-brand-20261210`).
+- **Publishing:** See [PUBLISHING.md](PUBLISHING.md) for the crates.io and container release procedure.
 
-In RustLab 23, I showed how release-plz simplifies releasing Rust packages, why I created it, and what lessons I learned:
+## Credits & Upstream
 
-[![RustLab 23 talk](https://github.com/release-plz/release-plz/assets/11428655/30e94b65-9077-454d-8ced-6f77d0344f0c)](https://www.youtube.com/watch?v=kXPBVGDkQSs)
-
-## 🌓 Similar projects
-
-- [release-please](https://github.com/googleapis/release-please): release-plz is inspired by release-please,
-  but instead of determining the next versions based on git tags, release-plz compares local packages with
-  the ones published in the cargo registry.
-  Plus, release-plz doesn't need any configuration and is optimized for Rust projects.
-- [cargo-smart-release](https://github.com/Byron/cargo-smart-release):
-  Fearlessly release workspace crates and with beautiful semi-handcrafted changelogs.
-
-## 🙏 Credits
-
-Parts of the codebase are inspired by:
-
-- [cargo-clone](https://github.com/JanLikar/cargo-clone)
-- [cargo-edit](https://github.com/killercup/cargo-edit)
-- [cargo-release](https://github.com/crate-ci/cargo-release)
-- [cargo-workspaces](https://github.com/pksunkara/cargo-workspaces)
-- [git-cliff](https://github.com/orhun/git-cliff)
+`rolling-plz` is a fork of [release-plz](https://github.com/release-plz/release-plz) by Marco Ieni and contributors.
+See the upstream [release-plz documentation](https://release-plz.dev/) for general usage, CLI reference, and GitHub Actions guides.
 
 <br>
 

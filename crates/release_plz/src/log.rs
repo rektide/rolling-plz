@@ -3,22 +3,23 @@ use tracing_subscriber::{
     EnvFilter, filter::filter_fn, fmt, layer::SubscriberExt, util::SubscriberInitExt,
 };
 
-/// Intialize the logging using the tracing crate.
+/// Initialize the logging using the tracing crate.
 ///
-/// You can customize the log level with the `RELEASE_PLZ_LOG` environment
-/// variable. If the `RELEASE_PLZ_LOG` environment variable is not set, falls back to the `RUST_LOG`
-/// environment variable.
+/// You can customize the log level with the `ROLLING_PLZ_LOG` environment
+/// variable (falling back to `RELEASE_PLZ_LOG`, then `RUST_LOG`).
 ///
 /// If verbosity is set, the logs will show more information.
 ///
 /// To maximize logs readability in CI, logs are written in one line
 /// (we don't split them in multiple lines).
 pub fn init(verbosity: Option<LevelFilter>) {
-    let env_filter = EnvFilter::try_from_env("RELEASE_PLZ_LOG").unwrap_or_else(|_| {
-        EnvFilter::builder()
-            .with_default_directive(verbosity.unwrap_or(LevelFilter::INFO).into())
-            .from_env_lossy()
-    });
+    let env_filter = EnvFilter::try_from_env("ROLLING_PLZ_LOG")
+        .or_else(|_| EnvFilter::try_from_env("RELEASE_PLZ_LOG"))
+        .unwrap_or_else(|_| {
+            EnvFilter::builder()
+                .with_default_directive(verbosity.unwrap_or(LevelFilter::INFO).into())
+                .from_env_lossy()
+        });
 
     let verbose = verbosity.is_some();
 
@@ -28,8 +29,9 @@ pub fn init(verbosity: Option<LevelFilter>) {
         verbose || !metadata.is_span() || is_trace_or_debug()
     });
 
-    let ansi =
-        std::env::var_os("RELEASE_PLZ_NO_ANSI").is_none() && std::env::var_os("NO_COLOR").is_none();
+    let ansi = std::env::var_os("ROLLING_PLZ_NO_ANSI").is_none()
+        && std::env::var_os("RELEASE_PLZ_NO_ANSI").is_none()
+        && std::env::var_os("NO_COLOR").is_none();
 
     fmt()
         .with_env_filter(env_filter)

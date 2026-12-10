@@ -4,12 +4,12 @@ use std::io::Write;
 
 use anyhow::Context;
 use cargo_metadata::camino::{Utf8Path, Utf8PathBuf};
-use release_plz_core::{Project, ReleaseMetadata, ReleaseMetadataBuilder};
+use rolling_plz_core::{Project, ReleaseMetadata, ReleaseMetadataBuilder};
 use std::collections::HashSet;
 
 const CARGO_REGISTRY_TOKEN: &str = "CARGO_REGISTRY_TOKEN";
 const GITHUB_TOKEN: &str = "GITHUB_TOKEN";
-const CUSTOM_GITHUB_TOKEN: &str = "RELEASE_PLZ_TOKEN";
+const CUSTOM_GITHUB_TOKEN: &str = "ROLLING_PLZ_TOKEN";
 
 pub fn init(manifest_path: &Utf8Path, toml_check: bool) -> anyhow::Result<()> {
     ensure_gh_is_installed()?;
@@ -55,7 +55,7 @@ fn actions_file_parent() -> Utf8PathBuf {
 }
 
 fn actions_file() -> Utf8PathBuf {
-    actions_file_parent().join("release-plz.yml")
+    actions_file_parent().join("rolling-plz.yml")
 }
 
 fn should_use_trusted_publishing() -> anyhow::Result<bool> {
@@ -73,7 +73,7 @@ fn should_use_persist_credentials() -> anyhow::Result<bool> {
 fn print_settings_urls(project: &Project) -> anyhow::Result<()> {
     println!(
         "Enable trusted publishing for your crates. Note:
-- The default workflow name is `release-plz.yml`.
+- The default workflow name is `rolling-plz.yml`.
 - If you use an environment, edit the final workflow file.
 
 Settings URLs:"
@@ -97,7 +97,7 @@ Settings URLs:"
 
 fn greet() {
     println!(
-        "👋 This process will guide you in setting up release-plz in your GitHub repository, using `gh` (the GitHub CLI) to store the necessary tokens in your repository secrets."
+        "👋 This process will guide you in setting up rolling-plz in your GitHub repository, using `gh` (the GitHub CLI) to store the necessary tokens in your repository secrets."
     );
 }
 
@@ -117,7 +117,7 @@ fn enable_pr_permissions(repo_url: &str) -> anyhow::Result<()> {
 
 fn store_github_token() -> anyhow::Result<&'static str> {
     let should_create_token = ask_confirmation(
-        "👉 Do you want release-plz to use a GitHub Personal Access Token (PAT)? It's required to run CI on release PRs and to run workflows on tags.",
+        "👉 Do you want rolling-plz to use a GitHub Personal Access Token (PAT)? It's required to run CI on release PRs and to run workflows on tags.",
     )?;
 
     let github_token = if should_create_token {
@@ -126,7 +126,7 @@ fn store_github_token() -> anyhow::Result<&'static str> {
 💡 Create a GitHub PAT following these instructions:
 
    1. Go to https://github.com/settings/personal-access-tokens/new.
-   2. Under \"Only selected repositories\", select the repositories where you want to use the PAT, to give release-plz write access.
+   2. Under \"Only selected repositories\", select the repositories where you want to use the PAT, to give rolling-plz write access.
    3. Under \"Repository permissions\", assign \"Contents\" and \"Pull requests\" read and write permissions.
 
    If you have doubts, check the documentation: https://release-plz.dev/docs/github/token#use-a-personal-access-token.");
@@ -236,7 +236,7 @@ fn action_yaml(
     };
 
     format!(
-        "name: Release-plz
+        "name: Rolling-plz
 
 on:
   push:
@@ -244,8 +244,8 @@ on:
       - {branch}
 
 jobs:
-  release-plz-release:
-    name: Release-plz release
+  rolling-plz-release:
+    name: Rolling-plz release
     runs-on: ubuntu-latest
     if: ${{{{ github.repository_owner == '{owner}' }}}}
     permissions:
@@ -260,30 +260,30 @@ jobs:
       - &install-rust
         name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
-      - name: Run release-plz
-        uses: release-plz/action@v0.5
-        with:
-          command: release
+      - &install-rolling-plz
+        name: Install rolling-plz
+        run: cargo install --locked rolling-plz
+      - name: Run rolling-plz
+        run: rolling-plz release --git-token \"$GITHUB_TOKEN\"
         env:
           GITHUB_TOKEN: {github_token_secret}{cargo_registry_token_env}
 
-  release-plz-pr:
-    name: Release-plz PR
+  rolling-plz-pr:
+    name: Rolling-plz PR
     runs-on: ubuntu-latest
     if: ${{{{ github.repository_owner == '{owner}' }}}}
     permissions:
       pull-requests: write
       contents: write
     concurrency:
-      group: release-plz-${{{{ github.ref }}}}
+      group: rolling-plz-${{{{ github.ref }}}}
       cancel-in-progress: false
     steps:
       - *checkout
       - *install-rust
-      - name: Run release-plz
-        uses: release-plz/action@v0.5
-        with:
-          command: release-pr
+      - *install-rolling-plz
+      - name: Run rolling-plz
+        run: rolling-plz release-pr --git-token \"$GITHUB_TOKEN\"
         env:
           GITHUB_TOKEN: {github_token_secret}{cargo_registry_token_env}
 "
@@ -328,8 +328,8 @@ mod tests {
 
     #[test]
     fn actions_yaml_string_is_correct() {
-        expect_test::expect![[r"
-            name: Release-plz
+        expect_test::expect![[r#"
+            name: Rolling-plz
 
             on:
               push:
@@ -337,8 +337,8 @@ mod tests {
                   - main
 
             jobs:
-              release-plz-release:
-                name: Release-plz release
+              rolling-plz-release:
+                name: Rolling-plz release
                 runs-on: ubuntu-latest
                 if: ${{ github.repository_owner == 'owner' }}
                 permissions:
@@ -353,42 +353,42 @@ mod tests {
                   - &install-rust
                     name: Install Rust toolchain
                     uses: dtolnay/rust-toolchain@stable
-                  - name: Run release-plz
-                    uses: release-plz/action@v0.5
-                    with:
-                      command: release
+                  - &install-rolling-plz
+                    name: Install rolling-plz
+                    run: cargo install --locked rolling-plz
+                  - name: Run rolling-plz
+                    run: rolling-plz release --git-token "$GITHUB_TOKEN"
                     env:
                       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
                       CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
 
-              release-plz-pr:
-                name: Release-plz PR
+              rolling-plz-pr:
+                name: Rolling-plz PR
                 runs-on: ubuntu-latest
                 if: ${{ github.repository_owner == 'owner' }}
                 permissions:
                   pull-requests: write
                   contents: write
                 concurrency:
-                  group: release-plz-${{ github.ref }}
+                  group: rolling-plz-${{ github.ref }}
                   cancel-in-progress: false
                 steps:
                   - *checkout
                   - *install-rust
-                  - name: Run release-plz
-                    uses: release-plz/action@v0.5
-                    with:
-                      command: release-pr
+                  - *install-rolling-plz
+                  - name: Run rolling-plz
+                    run: rolling-plz release-pr --git-token "$GITHUB_TOKEN"
                     env:
                       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
                       CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        "]]
+        "#]]
         .assert_eq(&action_yaml("main", GITHUB_TOKEN, "owner", false, false));
     }
 
     #[test]
     fn actions_yaml_string_with_custom_token_is_correct() {
-        expect_test::expect![[r"
-            name: Release-plz
+        expect_test::expect![[r#"
+            name: Rolling-plz
 
             on:
               push:
@@ -396,8 +396,8 @@ mod tests {
                   - main
 
             jobs:
-              release-plz-release:
-                name: Release-plz release
+              rolling-plz-release:
+                name: Rolling-plz release
                 runs-on: ubuntu-latest
                 if: ${{ github.repository_owner == 'owner' }}
                 permissions:
@@ -412,35 +412,35 @@ mod tests {
                   - &install-rust
                     name: Install Rust toolchain
                     uses: dtolnay/rust-toolchain@stable
-                  - name: Run release-plz
-                    uses: release-plz/action@v0.5
-                    with:
-                      command: release
+                  - &install-rolling-plz
+                    name: Install rolling-plz
+                    run: cargo install --locked rolling-plz
+                  - name: Run rolling-plz
+                    run: rolling-plz release --git-token "$GITHUB_TOKEN"
                     env:
-                      GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
+                      GITHUB_TOKEN: ${{ secrets.ROLLING_PLZ_TOKEN }}
                       CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
 
-              release-plz-pr:
-                name: Release-plz PR
+              rolling-plz-pr:
+                name: Rolling-plz PR
                 runs-on: ubuntu-latest
                 if: ${{ github.repository_owner == 'owner' }}
                 permissions:
                   pull-requests: write
                   contents: write
                 concurrency:
-                  group: release-plz-${{ github.ref }}
+                  group: rolling-plz-${{ github.ref }}
                   cancel-in-progress: false
                 steps:
                   - *checkout
                   - *install-rust
-                  - name: Run release-plz
-                    uses: release-plz/action@v0.5
-                    with:
-                      command: release-pr
+                  - *install-rolling-plz
+                  - name: Run rolling-plz
+                    run: rolling-plz release-pr --git-token "$GITHUB_TOKEN"
                     env:
-                      GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
+                      GITHUB_TOKEN: ${{ secrets.ROLLING_PLZ_TOKEN }}
                       CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        "]]
+        "#]]
         .assert_eq(&action_yaml(
             "main",
             CUSTOM_GITHUB_TOKEN,
@@ -452,8 +452,8 @@ mod tests {
 
     #[test]
     fn actions_yaml_string_with_trusted_publishing_is_correct() {
-        expect_test::expect![[r"
-            name: Release-plz
+        expect_test::expect![[r#"
+            name: Rolling-plz
 
             on:
               push:
@@ -461,8 +461,8 @@ mod tests {
                   - main
 
             jobs:
-              release-plz-release:
-                name: Release-plz release
+              rolling-plz-release:
+                name: Rolling-plz release
                 runs-on: ubuntu-latest
                 if: ${{ github.repository_owner == 'owner' }}
                 permissions:
@@ -478,33 +478,33 @@ mod tests {
                   - &install-rust
                     name: Install Rust toolchain
                     uses: dtolnay/rust-toolchain@stable
-                  - name: Run release-plz
-                    uses: release-plz/action@v0.5
-                    with:
-                      command: release
+                  - &install-rolling-plz
+                    name: Install rolling-plz
+                    run: cargo install --locked rolling-plz
+                  - name: Run rolling-plz
+                    run: rolling-plz release --git-token "$GITHUB_TOKEN"
                     env:
-                      GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
+                      GITHUB_TOKEN: ${{ secrets.ROLLING_PLZ_TOKEN }}
 
-              release-plz-pr:
-                name: Release-plz PR
+              rolling-plz-pr:
+                name: Rolling-plz PR
                 runs-on: ubuntu-latest
                 if: ${{ github.repository_owner == 'owner' }}
                 permissions:
                   pull-requests: write
                   contents: write
                 concurrency:
-                  group: release-plz-${{ github.ref }}
+                  group: rolling-plz-${{ github.ref }}
                   cancel-in-progress: false
                 steps:
                   - *checkout
                   - *install-rust
-                  - name: Run release-plz
-                    uses: release-plz/action@v0.5
-                    with:
-                      command: release-pr
+                  - *install-rolling-plz
+                  - name: Run rolling-plz
+                    run: rolling-plz release-pr --git-token "$GITHUB_TOKEN"
                     env:
-                      GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
-        "]]
+                      GITHUB_TOKEN: ${{ secrets.ROLLING_PLZ_TOKEN }}
+        "#]]
         .assert_eq(&action_yaml(
             "main",
             CUSTOM_GITHUB_TOKEN,
@@ -516,8 +516,8 @@ mod tests {
 
     #[test]
     fn actions_yaml_string_with_persist_credentials_is_correct() {
-        expect_test::expect![[r"
-            name: Release-plz
+        expect_test::expect![[r#"
+            name: Rolling-plz
 
             on:
               push:
@@ -525,8 +525,8 @@ mod tests {
                   - main
 
             jobs:
-              release-plz-release:
-                name: Release-plz release
+              rolling-plz-release:
+                name: Rolling-plz release
                 runs-on: ubuntu-latest
                 if: ${{ github.repository_owner == 'owner' }}
                 permissions:
@@ -538,39 +538,39 @@ mod tests {
                     with:
                       fetch-depth: 0
                       persist-credentials: true
-                      token: ${{ secrets.RELEASE_PLZ_TOKEN }}
+                      token: ${{ secrets.ROLLING_PLZ_TOKEN }}
                   - &install-rust
                     name: Install Rust toolchain
                     uses: dtolnay/rust-toolchain@stable
-                  - name: Run release-plz
-                    uses: release-plz/action@v0.5
-                    with:
-                      command: release
+                  - &install-rolling-plz
+                    name: Install rolling-plz
+                    run: cargo install --locked rolling-plz
+                  - name: Run rolling-plz
+                    run: rolling-plz release --git-token "$GITHUB_TOKEN"
                     env:
-                      GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
+                      GITHUB_TOKEN: ${{ secrets.ROLLING_PLZ_TOKEN }}
                       CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
 
-              release-plz-pr:
-                name: Release-plz PR
+              rolling-plz-pr:
+                name: Rolling-plz PR
                 runs-on: ubuntu-latest
                 if: ${{ github.repository_owner == 'owner' }}
                 permissions:
                   pull-requests: write
                   contents: write
                 concurrency:
-                  group: release-plz-${{ github.ref }}
+                  group: rolling-plz-${{ github.ref }}
                   cancel-in-progress: false
                 steps:
                   - *checkout
                   - *install-rust
-                  - name: Run release-plz
-                    uses: release-plz/action@v0.5
-                    with:
-                      command: release-pr
+                  - *install-rolling-plz
+                  - name: Run rolling-plz
+                    run: rolling-plz release-pr --git-token "$GITHUB_TOKEN"
                     env:
-                      GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
+                      GITHUB_TOKEN: ${{ secrets.ROLLING_PLZ_TOKEN }}
                       CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        "]]
+        "#]]
         .assert_eq(&action_yaml(
             "main",
             CUSTOM_GITHUB_TOKEN,

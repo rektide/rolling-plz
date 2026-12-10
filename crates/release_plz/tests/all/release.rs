@@ -1,4 +1,4 @@
-use release_plz_core::fs_utils::Utf8TempDir;
+use rolling_plz_core::fs_utils::Utf8TempDir;
 
 use crate::helpers::{package::TestPackage, release_stdout, test_context::TestContext};
 

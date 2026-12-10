@@ -4,7 +4,7 @@ use std::{
 };
 
 use cargo_metadata::semver::Version;
-use release_plz_core::set_version::{SetVersionRequest, SetVersionSpec};
+use rolling_plz_core::set_version::{SetVersionRequest, SetVersionSpec};
 
 use crate::config::Config;
 

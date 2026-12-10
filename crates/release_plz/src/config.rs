@@ -1,6 +1,6 @@
 use anyhow::Context as _;
 use cargo_utils::to_utf8_pathbuf;
-use release_plz_core::{
+use rolling_plz_core::{
     GitReleaseConfig, Publishable as _, ReleaseRequest,
     set_version::SetVersionRequest,
     update_request::{DEFAULT_MAX_ANALYZE_COMMITS, UpdateRequest},
@@ -16,7 +16,7 @@ use crate::changelog_config::ChangelogCfg;
 /// [here](https://release-plz.dev/docs/config).
 #[derive(Serialize, Deserialize, Default, PartialEq, Eq, Debug, JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[schemars(extend("$id" = "https://raw.githubusercontent.com/release-plz/release-plz/main/.schema/latest.json"))]
+#[schemars(extend("$id" = "https://raw.githubusercontent.com/rektide/rolling-plz/rolling/.schema/latest.json"))]
 pub struct Config {
     /// # Workspace
     /// Global configuration. Applied to all packages by default.
@@ -334,17 +334,17 @@ pub struct PackageSpecificConfigWithName {
     pub config: PackageSpecificConfig,
 }
 
-impl From<PackageConfig> for release_plz_core::ReleaseConfig {
+impl From<PackageConfig> for rolling_plz_core::ReleaseConfig {
     fn from(value: PackageConfig) -> Self {
         let is_publish_enabled = value.publish != Some(false);
         let is_git_tag_enabled = value.git_tag_enable != Some(false);
         let git_tag_name = value.git_tag_name.clone();
         let release = value.release != Some(false);
         let mut cfg = Self::default()
-            .with_publish(release_plz_core::PublishConfig::enabled(is_publish_enabled))
+            .with_publish(rolling_plz_core::PublishConfig::enabled(is_publish_enabled))
             .with_git_release(git_release(&value))
             .with_git_tag(
-                release_plz_core::GitTagConfig::enabled(is_git_tag_enabled)
+                rolling_plz_core::GitTagConfig::enabled(is_git_tag_enabled)
                     .set_name_template(git_tag_name),
             )
             .with_release(release);
@@ -376,12 +376,12 @@ impl From<PackageConfig> for release_plz_core::ReleaseConfig {
 
 fn git_release(config: &PackageConfig) -> GitReleaseConfig {
     let is_git_release_enabled = config.git_release_enable != Some(false);
-    let git_release_type: release_plz_core::ReleaseType =
+    let git_release_type: rolling_plz_core::ReleaseType =
         config.git_release_type.map_or_default(Into::into);
     let is_git_release_draft = config.git_release_draft == Some(true);
     let git_release_name = config.git_release_name.clone();
     let git_release_body = config.git_release_body.clone();
-    let mut git_release = release_plz_core::GitReleaseConfig::enabled(is_git_release_enabled)
+    let mut git_release = rolling_plz_core::GitReleaseConfig::enabled(is_git_release_enabled)
         .set_draft(is_git_release_draft)
         .set_release_type(git_release_type)
         .set_name_template(git_release_name)
@@ -492,7 +492,7 @@ pub struct PackageConfig {
     pub custom_major_increment_regex: Option<String>,
 }
 
-impl From<PackageConfig> for release_plz_core::UpdateConfig {
+impl From<PackageConfig> for rolling_plz_core::UpdateConfig {
     fn from(config: PackageConfig) -> Self {
         Self {
             semver_check: config.semver_check != Some(false),
@@ -512,7 +512,7 @@ impl From<PackageConfig> for release_plz_core::UpdateConfig {
     }
 }
 
-impl From<PackageSpecificConfig> for release_plz_core::PackageUpdateConfig {
+impl From<PackageSpecificConfig> for rolling_plz_core::PackageUpdateConfig {
     fn from(config: PackageSpecificConfig) -> Self {
         Self {
             generic: config.common.into(),
@@ -595,7 +595,7 @@ pub enum ReleaseType {
     Auto,
 }
 
-impl From<ReleaseType> for release_plz_core::ReleaseType {
+impl From<ReleaseType> for rolling_plz_core::ReleaseType {
     fn from(value: ReleaseType) -> Self {
         match value {
             ReleaseType::Prod => Self::Prod,
@@ -611,7 +611,7 @@ mod tests {
 
     #[test]
     fn generated_release_notes_respect_workspace_defaults_and_package_overrides() {
-        use release_plz_core::ReleaseConfig;
+        use rolling_plz_core::ReleaseConfig;
 
         let config: Config = toml::from_str(
             r#"

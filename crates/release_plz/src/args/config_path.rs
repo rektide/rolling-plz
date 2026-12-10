@@ -12,17 +12,21 @@ use crate::config::Config;
 
 /// Paths checked in order when `--config` is not specified.
 const DEFAULT_CONFIG_PATHS: &[&str] = &[
+    "rolling-plz.toml",
+    ".rolling-plz.toml",
+    ".config/rolling-plz.toml",
     "release-plz.toml",
     ".release-plz.toml",
     ".config/release-plz.toml",
 ];
 
-/// A clap [`Args`] struct that specifies the path to the release-plz config file.
+/// A clap [`Args`] struct that specifies the path to the rolling-plz config file.
 #[derive(Debug, Default, Args)]
 pub struct ConfigPath {
-    /// Path to the release-plz config file.
+    /// Path to the rolling-plz config file.
     ///
-    /// If not specified, the following paths are checked in order: `release-plz.toml`,
+    /// If not specified, the following paths are checked in order: `rolling-plz.toml`,
+    /// `.rolling-plz.toml`, `.config/rolling-plz.toml`, `release-plz.toml`,
     /// `.release-plz.toml`, `.config/release-plz.toml`.
     ///
     /// If a config file is not found, the default configuration is used.
@@ -62,7 +66,7 @@ fn load_default_config_in(directory: &Path) -> anyhow::Result<Config> {
         }
     }
 
-    info!("release-plz config file not found, using default configuration");
+    info!("rolling-plz config file not found, using default configuration");
     Ok(Config::default())
 }
 
@@ -75,7 +79,7 @@ fn load_config(path: &Path) -> anyhow::Result<Option<Config>> {
         Ok(contents) => {
             let config = toml::from_str(&contents)
                 .with_context(|| format!("invalid config file {}", path.display()))?;
-            info!("using release-plz config file {}", path.display());
+            info!("using rolling-plz config file {}", path.display());
             Ok(Some(config))
         }
         // `NotADirectory` is returned when a parent component of the path (e.g. `.config`) is a

@@ -1,5 +1,5 @@
 use cargo_metadata::semver::Version;
-use release_plz_core::fs_utils::Utf8TempDir;
+use rolling_plz_core::fs_utils::Utf8TempDir;
 
 use crate::helpers::{
     TEST_REGISTRY,
@@ -385,7 +385,7 @@ git_tag_name = "{{ package }}-v{{ version }}"
 </p></details>
 
 ---
-This PR was generated with [release-plz](https://github.com/release-plz/release-plz/)."
+This PR was generated with [rolling-plz](https://github.com/rektide/rolling-plz/)."
         )
         .trim(),
         pr_body.trim()
@@ -460,7 +460,7 @@ git_tag_name = "api-v{{ version }}"
 </p></details>
 
 ---
-This PR was generated with [release-plz](https://github.com/release-plz/release-plz/)."
+This PR was generated with [rolling-plz](https://github.com/rektide/rolling-plz/)."
         )
         .trim(),
         pr_body.trim()
@@ -670,7 +670,7 @@ git_tag_name = "{{ package }}-v{{ version }}"
 </p></details>
 
 ---
-This PR was generated with [release-plz](https://github.com/release-plz/release-plz/)."
+This PR was generated with [rolling-plz](https://github.com/rektide/rolling-plz/)."
         )
         .trim(),
         pr_body.trim()
@@ -1022,7 +1022,7 @@ publish = false
 </p></details>
 
 ---
-This PR was generated with [release-plz](https://github.com/release-plz/release-plz/)."
+This PR was generated with [rolling-plz](https://github.com/rektide/rolling-plz/)."
         )
         .trim(),
         pr_body.trim()
@@ -1104,7 +1104,7 @@ git_tag_name = "v{{ version }}"
 </p></details>
 
 ---
-This PR was generated with [release-plz](https://github.com/release-plz/release-plz/)."
+This PR was generated with [rolling-plz](https://github.com/rektide/rolling-plz/)."
         )
         .trim(),
         pr_body.trim()
@@ -1516,7 +1516,7 @@ async fn git_only_checks_semver_with_versionless_private_dependencies() {
     use cargo_utils::LocalManifest;
 
     assert!(
-        release_plz_core::semver_check::is_cargo_semver_checks_installed(),
+        rolling_plz_core::semver_check::is_cargo_semver_checks_installed(),
         "cargo-semver-checks must be installed to run this test"
     );
     let context = TestContext::new_workspace_with_packages(&[

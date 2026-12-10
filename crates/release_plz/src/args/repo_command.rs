@@ -1,5 +1,5 @@
 use git_cmd::Repo;
-use release_plz_core::RepoUrl;
+use rolling_plz_core::RepoUrl;
 
 use crate::config::Config;
 
@@ -14,7 +14,7 @@ pub trait RepoCommand: ManifestCommand {
             RepoUrl::new(url)
         } else {
             let manifest_path = self.manifest_path();
-            let project_dir = release_plz_core::manifest_dir(&manifest_path)?;
+            let project_dir = rolling_plz_core::manifest_dir(&manifest_path)?;
             let repo = Repo::new(project_dir)?;
             RepoUrl::from_repo(&repo)
         }

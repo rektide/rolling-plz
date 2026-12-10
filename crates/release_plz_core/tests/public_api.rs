@@ -1,4 +1,4 @@
-use release_plz_core::{fs_utils::Utf8TempDir, is_readme_updated};
+use rolling_plz_core::{fs_utils::Utf8TempDir, is_readme_updated};
 
 #[test]
 fn public_readme_comparison_retains_its_original_signature_and_behavior() {

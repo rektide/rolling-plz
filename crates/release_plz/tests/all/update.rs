@@ -1,6 +1,6 @@
 use cargo_metadata::camino::Utf8Path;
 use git_cmd::Repo;
-use release_plz_core::fs_utils::Utf8TempDir;
+use rolling_plz_core::fs_utils::Utf8TempDir;
 
 use crate::helpers::{
     assert_cargo_semver_checks_is_installed, assert_locked_versions,
@@ -457,19 +457,19 @@ async fn update_relocated_workspace_preserves_original_manifests() {
     );
     change_package(&repo, "support", "feat: update support");
     let metadata = locked_metadata(repo.directory());
-    let copied = release_plz_core::copy_to_temp_dir(repo.directory()).unwrap();
+    let copied = rolling_plz_core::copy_to_temp_dir(repo.directory()).unwrap();
     let copied_project = copied.path().join("project");
-    let request = release_plz_core::update_request::UpdateRequest::new(metadata)
+    let request = rolling_plz_core::update_request::UpdateRequest::new(metadata)
         .unwrap()
         .set_local_manifest(copied_project.join("Cargo.toml"))
         .unwrap()
         .with_registry_manifest_path(&temp_dir.path().join("registry/Cargo.toml"))
         .unwrap()
         .with_default_package_config(
-            release_plz_core::UpdateConfig::default().with_semver_check(false),
+            rolling_plz_core::UpdateConfig::default().with_semver_check(false),
         );
 
-    release_plz_core::update(&request).await.unwrap();
+    rolling_plz_core::update(&request).await.unwrap();
 
     // release-pr retains the original metadata while updating the copied checkout.
     assert_locked_versions(
@@ -738,7 +738,7 @@ exec "$REAL_CARGO" "$@"
     let output = workspace_update_command(&temp_dir, &repo)
         .env("CARGO", &old_cargo)
         .env("REAL_CARGO", env!("CARGO"))
-        .env("RELEASE_PLZ_LOG", "release_plz_core=debug")
+        .env("RELEASE_PLZ_LOG", "rolling_plz_core=debug")
         .assert()
         .success();
 
@@ -1518,7 +1518,7 @@ fn run_workspace_update(temp_dir: &Utf8TempDir, repo: &Repo, repo_url: Option<&s
 /// Run [`workspace_update_command`] and return its debug logs.
 fn run_workspace_update_with_logs(temp_dir: &Utf8TempDir, repo: &Repo) -> String {
     let output = workspace_update_command(temp_dir, repo)
-        .env("RELEASE_PLZ_LOG", "release_plz_core=debug")
+        .env("RELEASE_PLZ_LOG", "rolling_plz_core=debug")
         .assert()
         .success()
         .get_output()

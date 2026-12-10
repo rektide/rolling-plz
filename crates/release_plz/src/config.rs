@@ -60,7 +60,8 @@ impl Config {
         let defaults = &self.workspace.packages_defaults;
         defaults.validate().context("Wrong workspace context")?;
 
-        self.package
+        let merged: Vec<(&str, PackageSpecificConfig)> = self
+            .package
             .iter()
             .map(|p| {
                 let config = p.config.clone().merge(defaults.clone());
@@ -68,9 +69,41 @@ impl Config {
                     .common
                     .validate()
                     .with_context(|| format!("Wrong configuration of package {}", p.name))?;
+                anyhow::ensure!(
+                    !(config.version_group.is_some()
+                        && config.common.rolling_version_group.is_some()),
+                    "Wrong configuration of package {}: Config options 'version_group' and \
+                    'rolling_version_group' are mutually exclusive: use either `version_group` \
+                    or `rolling_version_group`, not both.",
+                    p.name
+                );
                 Ok((p.name.as_str(), config))
             })
-            .collect()
+            .collect::<anyhow::Result<_>>()?;
+
+        let mut version_group_names = HashSet::new();
+        let mut rolling_group_names = HashSet::new();
+        if let Some(group) = &defaults.rolling_version_group {
+            rolling_group_names.insert(group.as_str());
+        }
+        for (_, config) in &merged {
+            if let Some(group) = &config.version_group {
+                version_group_names.insert(group.as_str());
+            }
+            if let Some(group) = &config.common.rolling_version_group {
+                rolling_group_names.insert(group.as_str());
+            }
+        }
+        if let Some(group) = version_group_names
+            .intersection(&rolling_group_names)
+            .next()
+        {
+            anyhow::bail!(
+                "Group `{group}` cannot be used as both `version_group` and `rolling_version_group`."
+            );
+        }
+
+        Ok(merged)
     }
 
     pub fn fill_update_config(
@@ -490,6 +523,15 @@ pub struct PackageConfig {
     /// Custom regex to match commit types that should trigger a major version increment.
     /// Useful when using non-conventional commit prefixes.
     pub custom_major_increment_regex: Option<String>,
+    /// # Rolling Version Group
+    /// The name of a group of packages that share a sparse rolling version counter.
+    /// When one or more packages in the group change, the shared version advances from
+    /// the highest current version in the group using the highest bump kind among the
+    /// changed packages. Changed packages and packages that depend (directly or
+    /// transitively) on them roll to that new version, while untouched non-dependent
+    /// packages stay at their current version.
+    #[schemars(length(min = 1))]
+    pub rolling_version_group: Option<String>,
 }
 
 impl From<PackageConfig> for release_plz_core::UpdateConfig {
@@ -508,6 +550,7 @@ impl From<PackageConfig> for release_plz_core::UpdateConfig {
             publish_features: config.publish_features.unwrap_or_default(),
             publish_all_features: config.publish_all_features == Some(true),
             semver_check_features: config.semver_check_features,
+            rolling_version_group: config.rolling_version_group,
         }
     }
 }
@@ -534,6 +577,10 @@ impl PackageConfig {
                 .as_ref()
                 .is_none_or(|sets| !sets.is_empty()),
             "`semver_check_features` can't be empty. To disable the semver check, set `semver_check = false`."
+        );
+        anyhow::ensure!(
+            self.rolling_version_group.as_deref() != Some(""),
+            "`rolling_version_group` can't be empty."
         );
         Ok(())
     }
@@ -573,6 +620,7 @@ impl PackageConfig {
                 .custom_major_increment_regex
                 .or(default.custom_major_increment_regex),
             git_only: self.git_only.or(default.git_only),
+            rolling_version_group: self.rolling_version_group.or(default.rolling_version_group),
         }
     }
 }
@@ -1001,5 +1049,106 @@ unknown = false"#;
 
         let serialized = toml::to_string(&config).unwrap();
         assert!(serialized.contains(r#"custom_minor_increment_regex = "minor|enhancement""#));
+    }
+
+    #[test]
+    fn rolling_version_group_inherits_from_workspace_and_allows_package_override() {
+        let config: Config = toml::from_str(
+            r#"
+            [workspace]
+            rolling_version_group = "main"
+
+            [[package]]
+            name = "inherited"
+
+            [[package]]
+            name = "other"
+            rolling_version_group = "tools"
+            "#,
+        )
+        .unwrap();
+
+        let request = config
+            .fill_update_config(
+                false,
+                UpdateRequest::new(fake_package::metadata::fake_metadata()).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(
+            request
+                .get_package_config("unconfigured")
+                .rolling_version_group(),
+            Some("main")
+        );
+        assert_eq!(
+            request
+                .get_package_config("inherited")
+                .rolling_version_group(),
+            Some("main")
+        );
+        assert_eq!(
+            request.get_package_config("other").rolling_version_group(),
+            Some("tools")
+        );
+    }
+
+    #[test]
+    fn empty_rolling_version_group_is_rejected() {
+        let config: Config = toml::from_str(
+            r#"
+            [workspace]
+            rolling_version_group = ""
+            "#,
+        )
+        .unwrap();
+
+        let error = config.merged_packages().unwrap_err();
+        assert!(
+            format!("{error:#}").contains("`rolling_version_group` can't be empty."),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn version_group_and_rolling_version_group_are_mutually_exclusive() {
+        let config: Config = toml::from_str(
+            r#"
+            [[package]]
+            name = "crate1"
+            version_group = "a"
+            rolling_version_group = "b"
+            "#,
+        )
+        .unwrap();
+
+        let error = config.merged_packages().unwrap_err();
+        assert!(
+            format!("{error:#}").contains("mutually exclusive"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn group_name_cannot_be_used_as_both_version_group_and_rolling_version_group() {
+        let config: Config = toml::from_str(
+            r#"
+            [[package]]
+            name = "crate1"
+            version_group = "shared"
+
+            [[package]]
+            name = "crate2"
+            rolling_version_group = "shared"
+            "#,
+        )
+        .unwrap();
+
+        let error = config.merged_packages().unwrap_err();
+        assert!(
+            format!("{error:#}").contains(
+                "Group `shared` cannot be used as both `version_group` and `rolling_version_group`."
+            ),
+            "{error:#}"
+        );
     }
 }

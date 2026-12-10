@@ -7,12 +7,17 @@ use crate::PackagePath as _;
 pub trait PackageDependencies {
     /// Returns the `updated_packages` which should be updated in the dependencies of the package.
     /// Git-only releases also propagate changes through dependencies without version requirements.
+    /// When `always_propagate_non_dev_for` returns `true` for a dependency package (for example,
+    /// when both packages belong to the same rolling version group), any normal or build
+    /// dependency on that package propagates even if its version requirement does not need
+    /// rewriting.
     fn dependencies_to_update<'a>(
         &self,
         updated_packages: &'a [(&Package, Version)],
         workspace_dependencies: Option<&dyn TableLike>,
         workspace_dir: &Utf8Path,
         include_versionless: bool,
+        always_propagate_non_dev_for: impl Fn(&Package) -> bool,
     ) -> anyhow::Result<Vec<&'a Package>>;
 }
 
@@ -23,6 +28,7 @@ impl PackageDependencies for Package {
         workspace_dependencies: Option<&dyn TableLike>,
         workspace_dir: &Utf8Path,
         include_versionless: bool,
+        always_propagate_non_dev_for: impl Fn(&Self) -> bool,
     ) -> anyhow::Result<Vec<&'a Package>> {
         // Metadata resolves inherited, renamed and target-specific dependencies.
         // Without a path dependency, none can refer to an updated workspace member.
@@ -85,8 +91,15 @@ impl PackageDependencies for Package {
                 })
                 .map(|(_, kind, _, dep)| (kind, dep));
 
+            let always_propagate_non_dev = always_propagate_non_dev_for(p);
             for (kind, dep) in matching_deps {
-                if should_update_dependency(dep, kind, next_ver, include_versionless)? {
+                if should_update_dependency(
+                    dep,
+                    kind,
+                    next_ver,
+                    include_versionless,
+                    always_propagate_non_dev,
+                )? {
                     deps_to_update.push(p);
                     // A package can declare the same dependency in several tables
                     // (for example `[dependencies]` and `[dev-dependencies]`).
@@ -120,7 +133,11 @@ fn should_update_dependency(
     kind: DepKind,
     next_ver: &Version,
     include_versionless: bool,
+    always_propagate_non_dev: bool,
 ) -> anyhow::Result<bool> {
+    if always_propagate_non_dev && kind != DepKind::Development {
+        return Ok(true);
+    }
     let Some(old_req) = dep.get("version") else {
         return Ok(include_versionless && kind != DepKind::Development);
     };
@@ -206,6 +223,7 @@ mod tests {
                             manifest.get_workspace_dependency_table(),
                             root,
                             include_versionless,
+                            |_| false,
                         )
                         .unwrap();
                     // Only a versionless dev-only declaration of the updated package
@@ -227,6 +245,89 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn rolling_group_propagates_coarse_non_dev_dependencies_but_not_versionless_dev_deps() {
+        let directory = crate::fs_utils::Utf8TempDir::new().unwrap();
+        let root = directory.path();
+        write_package(&root.join("support"), "support", "0.1.0", "");
+        write_package(
+            &root.join("consumer"),
+            "consumer",
+            "0.1.0",
+            "[dependencies]\nsupport = { path = \"../support\", version = \"0.1\" }\n",
+        );
+        write_package(
+            &root.join("build_consumer"),
+            "build_consumer",
+            "0.1.0",
+            "[build-dependencies]\nsupport = { path = \"../support\", version = \"0.1\" }\n",
+        );
+        write_package(
+            &root.join("dev_only"),
+            "dev_only",
+            "0.1.0",
+            "[dev-dependencies]\nsupport = { path = \"../support\" }\n",
+        );
+        let manifest_path = root.join("Cargo.toml");
+        fs_err::write(
+            &manifest_path,
+            "[workspace]\nmembers = [\"support\", \"consumer\", \"build_consumer\", \"dev_only\"]\nresolver = \"3\"\n",
+        )
+        .unwrap();
+        let metadata = cargo_utils::get_manifest_metadata(&manifest_path).unwrap();
+        let manifest = LocalManifest::try_new(&manifest_path).unwrap();
+        let support = metadata
+            .packages
+            .iter()
+            .find(|p| p.name == "support")
+            .unwrap();
+        // Patch bump doesn't rewrite `version = "0.1"`, but rolling-group members
+        // still follow non-dev dependencies.
+        let updated = [(support, Version::new(0, 1, 1))];
+        let cases: &[(&str, &[&str], &[&str])] = &[
+            ("consumer", &[], &["support"]),
+            ("build_consumer", &[], &["support"]),
+            ("dev_only", &[], &[]),
+        ];
+        for &(name, expected_without_rolling, expected_with_rolling) in cases {
+            let package = metadata.packages.iter().find(|p| p.name == name).unwrap();
+            let without_rolling = package
+                .dependencies_to_update(
+                    &updated,
+                    manifest.get_workspace_dependency_table(),
+                    root,
+                    false,
+                    |_| false,
+                )
+                .unwrap();
+            assert_eq!(
+                without_rolling
+                    .iter()
+                    .map(|p| p.name.as_str())
+                    .collect::<Vec<_>>(),
+                expected_without_rolling,
+                "without rolling: {name}"
+            );
+            let with_rolling = package
+                .dependencies_to_update(
+                    &updated,
+                    manifest.get_workspace_dependency_table(),
+                    root,
+                    false,
+                    |_| true,
+                )
+                .unwrap();
+            assert_eq!(
+                with_rolling
+                    .iter()
+                    .map(|p| p.name.as_str())
+                    .collect::<Vec<_>>(),
+                expected_with_rolling,
+                "with rolling: {name}"
+            );
         }
     }
 }

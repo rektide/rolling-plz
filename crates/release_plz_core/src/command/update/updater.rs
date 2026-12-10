@@ -55,6 +55,24 @@ struct PlannedUpdate<'a> {
     version: Version,
 }
 
+/// State of a sparse rolling version group during update calculation.
+#[derive(Debug, Clone)]
+struct RollingVersionGroup {
+    /// Highest current version among releasable member packages in the group.
+    anchor: Version,
+    /// Whether any member currently at `anchor` is already published.
+    anchor_is_published: bool,
+    /// Target version for all members that roll in this release.
+    /// `None` until at least one member triggers a bump.
+    next_version: Option<Version>,
+}
+
+struct WorkspaceVersionContext<'a> {
+    inheriting_packages: &'a [&'a Package],
+    workspace_version_pkgs: &'a HashSet<String>,
+    initial_workspace_version: Option<&'a Version>,
+}
+
 fn workspace_version_and_members<'a>(
     local_manifest_path: &Utf8Path,
     workspace_packages: &'a [Package],
@@ -138,6 +156,11 @@ impl Updater<'_> {
             .map(|p| p.name.to_string())
             .collect();
 
+        self.validate_rolling_version_groups(&packages_diffs, &workspace_version_pkgs)?;
+        let mut rolling_groups =
+            self.get_rolling_version_groups(&workspace_packages, &packages_diffs)?;
+        debug!("rolling version groups: {:?}", rolling_groups);
+
         let new_workspace_version = self.new_workspace_version(
             workspace_version.as_ref(),
             &packages_diffs,
@@ -161,27 +184,14 @@ impl Updater<'_> {
                 packages_to_check_for_deps.push((p, diff));
                 continue;
             }
-            let next_version = self.get_next_version(
-                new_workspace_version.as_ref(),
+            if let Some(next_version) = self.initial_next_version(
                 p,
+                &diff,
+                new_workspace_version.as_ref(),
                 &workspace_version_pkgs,
                 &version_groups,
-                &diff,
-            )?;
-            debug!(
-                "package: {}, diff: {diff:?}, next_version: {next_version}",
-                p.name,
-            );
-            let current_version = p.version.clone();
-            // Process package if:
-            // - Version changes.
-            // - Package is new.
-            // - Version was already bumped with pending unreleased commits so that we update the changelog.
-            let version_already_bumped = !diff.is_version_published && diff.has_commits();
-            if next_version != current_version
-                || !diff.registry_package_exists
-                || version_already_bumped
-            {
+                &rolling_groups,
+            )? {
                 planned_updates.push(PlannedUpdate {
                     package: p,
                     diff,
@@ -196,13 +206,17 @@ impl Updater<'_> {
             }
         }
 
+        let workspace_version_ctx = WorkspaceVersionContext {
+            inheriting_packages: &inheriting_packages,
+            workspace_version_pkgs: &workspace_version_pkgs,
+            initial_workspace_version: new_workspace_version.as_ref(),
+        };
         let workspace_version = self.dependent_packages_update(
             &packages_to_check_for_deps,
             &mut planned_updates,
-            &inheriting_packages,
-            &workspace_version_pkgs,
+            &workspace_version_ctx,
             &filtered_packages,
-            new_workspace_version.as_ref(),
+            &mut rolling_groups,
         )?;
         let mut old_changelogs =
             OldChangelogs::new(self.shared_changelog_paths(&workspace_packages));
@@ -255,6 +269,245 @@ impl Updater<'_> {
         }
 
         Ok(version_groups)
+    }
+
+    fn validate_rolling_version_groups(
+        &self,
+        packages_diffs: &[(&Package, Diff)],
+        workspace_version_pkgs: &HashSet<String>,
+    ) -> anyhow::Result<()> {
+        let mut version_group_names = HashSet::new();
+        let mut rolling_group_names = HashSet::new();
+
+        for (pkg, _) in packages_diffs {
+            let pkg_config = self.req.get_package_config(&pkg.name);
+            let version_group = pkg_config.version_group.as_deref();
+            let rolling_group = pkg_config.rolling_version_group();
+            anyhow::ensure!(
+                !(version_group.is_some() && rolling_group.is_some()),
+                "Config options 'version_group' and 'rolling_version_group' are mutually exclusive \
+                for package `{}`: use either `version_group` or `rolling_version_group`, not both.",
+                pkg.name
+            );
+            if let Some(group) = version_group {
+                version_group_names.insert(group.to_string());
+            }
+            if let Some(group) = rolling_group {
+                anyhow::ensure!(
+                    !group.is_empty(),
+                    "`rolling_version_group` can't be empty for package `{}`.",
+                    pkg.name
+                );
+                anyhow::ensure!(
+                    !workspace_version_pkgs.contains(pkg.name.as_str()),
+                    "Package `{}` belongs to `rolling_version_group` `{group}` and inherits \
+                    `workspace.package.version` (`version.workspace = true`). Rolling version \
+                    groups keep untouched packages at their existing version, so set an explicit \
+                    `version` in `{}` instead.",
+                    pkg.name,
+                    pkg.manifest_path
+                );
+                rolling_group_names.insert(group.to_string());
+            }
+        }
+
+        if let Some(group) = version_group_names
+            .intersection(&rolling_group_names)
+            .next()
+        {
+            anyhow::bail!(
+                "Group `{group}` cannot be used as both `version_group` and `rolling_version_group`."
+            );
+        }
+
+        Ok(())
+    }
+
+    /// Compute the anchor version (highest current version) and initial rolling target version
+    /// for each `rolling_version_group`.
+    fn get_rolling_version_groups(
+        &self,
+        workspace_packages: &[Package],
+        packages_diffs: &[(&Package, Diff)],
+    ) -> anyhow::Result<HashMap<String, RollingVersionGroup>> {
+        let diff_by_name: HashMap<&str, &Diff> = packages_diffs
+            .iter()
+            .map(|(pkg, diff)| (pkg.name.as_str(), diff))
+            .collect();
+        let mut rolling_groups: HashMap<String, RollingVersionGroup> = HashMap::new();
+
+        for pkg in workspace_packages {
+            let pkg_config = self.req.get_package_config(&pkg.name);
+            if !pkg_config.generic.release
+                || !takes_part_in_release(pkg, self.req.should_use_git_only(&pkg.name))
+            {
+                continue;
+            }
+            let Some(group_name) = pkg_config.rolling_version_group() else {
+                continue;
+            };
+            let is_published = diff_by_name
+                .get(pkg.name.as_str())
+                .is_none_or(|d| d.registry_package_exists && d.is_version_published);
+            rolling_groups
+                .entry(group_name.to_string())
+                .and_modify(|group| match pkg.version.cmp(&group.anchor) {
+                    std::cmp::Ordering::Greater => {
+                        group.anchor = pkg.version.clone();
+                        group.anchor_is_published = is_published;
+                    }
+                    std::cmp::Ordering::Equal => {
+                        group.anchor_is_published |= is_published;
+                    }
+                    std::cmp::Ordering::Less => {}
+                })
+                .or_insert_with(|| RollingVersionGroup {
+                    anchor: pkg.version.clone(),
+                    anchor_is_published: is_published,
+                    next_version: None,
+                });
+        }
+
+        for (pkg, diff) in packages_diffs {
+            let pkg_config = self.req.get_package_config(&pkg.name);
+            let Some(group_name) = pkg_config.rolling_version_group() else {
+                continue;
+            };
+            if let Some(release_commits_regex) = self.req.release_commits()
+                && !diff.any_commit_matches(release_commits_regex)
+            {
+                continue;
+            }
+            if !diff.should_update_version() {
+                continue;
+            }
+            let group = rolling_groups.get_mut(group_name).with_context(|| {
+                format!("failed to retrieve rolling version group {group_name}")
+            })?;
+            let version_updater = pkg_config.generic.version_updater()?;
+            let candidate = group.anchor.next_from_diff(diff, version_updater);
+            if candidate > group.anchor {
+                match &mut group.next_version {
+                    Some(current) if *current >= candidate => {}
+                    slot => *slot = Some(candidate),
+                }
+            }
+        }
+
+        Ok(rolling_groups)
+    }
+
+    fn initial_next_version(
+        &self,
+        p: &Package,
+        diff: &Diff,
+        new_workspace_version: Option<&Version>,
+        workspace_version_pkgs: &HashSet<String>,
+        version_groups: &HashMap<String, Version>,
+        rolling_groups: &HashMap<String, RollingVersionGroup>,
+    ) -> anyhow::Result<Option<Version>> {
+        if let Some(rolling_group_name) =
+            self.req.get_package_config(&p.name).rolling_version_group()
+        {
+            return self.rolling_direct_next_version(p, diff, rolling_group_name, rolling_groups);
+        }
+        let next_version = self.get_next_version(
+            new_workspace_version,
+            p,
+            workspace_version_pkgs,
+            version_groups,
+            diff,
+        )?;
+        debug!(
+            "package: {}, diff: {diff:?}, next_version: {next_version}",
+            p.name,
+        );
+        // Process package if:
+        // - Version changes.
+        // - Package is new.
+        // - Version was already bumped with pending unreleased commits so that we update the changelog.
+        let version_already_bumped = !diff.is_version_published && diff.has_commits();
+        if next_version != p.version || !diff.registry_package_exists || version_already_bumped {
+            Ok(Some(next_version))
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn rolling_direct_next_version(
+        &self,
+        p: &Package,
+        diff: &Diff,
+        rolling_group_name: &str,
+        rolling_groups: &HashMap<String, RollingVersionGroup>,
+    ) -> anyhow::Result<Option<Version>> {
+        let group = rolling_groups.get(rolling_group_name).with_context(|| {
+            format!("failed to retrieve rolling version group {rolling_group_name}")
+        })?;
+        let pkg_config = self.req.get_package_config(&p.name);
+        let version_updater = pkg_config.generic.version_updater()?;
+        let has_direct_bump = diff.should_update_version()
+            && group.anchor.next_from_diff(diff, version_updater) != group.anchor;
+        let version_already_bumped = !diff.is_version_published && diff.has_commits();
+        if has_direct_bump || !diff.registry_package_exists || version_already_bumped {
+            let next_version = group
+                .next_version
+                .clone()
+                .unwrap_or_else(|| group.anchor.clone());
+            debug!(
+                "package: {}, rolling_version_group: {rolling_group_name}, diff: {diff:?}, next_version: {next_version}",
+                p.name,
+            );
+            Ok(Some(next_version))
+        } else {
+            debug!(
+                "package: {}, rolling_version_group: {rolling_group_name}, unchanged directly (current: {})",
+                p.name, p.version,
+            );
+            Ok(None)
+        }
+    }
+
+    fn rolling_dependent_version(
+        &self,
+        p: &Package,
+        diff: &Diff,
+        group_name: &str,
+        rolling_groups: &mut HashMap<String, RollingVersionGroup>,
+        planned_updates: &mut [PlannedUpdate<'_>],
+        changed_packages: &mut [(&Package, Version)],
+    ) -> anyhow::Result<Version> {
+        let group = rolling_groups
+            .get_mut(group_name)
+            .with_context(|| format!("failed to retrieve rolling version group {group_name}"))?;
+        if let Some(target) = &group.next_version {
+            return Ok(target.clone());
+        }
+        if group.anchor_is_published || (diff.is_version_published && p.version >= group.anchor) {
+            let target = patch_increment(&group.anchor);
+            group.next_version = Some(target.clone());
+            for planned in planned_updates.iter_mut() {
+                if self
+                    .req
+                    .get_package_config(&planned.package.name)
+                    .rolling_version_group()
+                    == Some(group_name)
+                {
+                    planned.version = target.clone();
+                    if let Some((_, v)) = changed_packages
+                        .iter_mut()
+                        .find(|(changed, _)| changed.id == planned.package.id)
+                    {
+                        *v = target.clone();
+                    }
+                }
+            }
+            Ok(target)
+        } else {
+            let target = group.anchor.clone();
+            group.next_version = Some(target.clone());
+            Ok(target)
+        }
     }
 
     fn version_groups_with_release_commit(
@@ -467,10 +720,9 @@ impl Updater<'_> {
         &self,
         packages_to_check_for_deps: &[(&'a Package, Diff)],
         planned_updates: &mut Vec<PlannedUpdate<'a>>,
-        inheriting_packages: &[&Package],
-        workspace_version_pkgs: &HashSet<String>,
+        workspace_version_ctx: &WorkspaceVersionContext<'_>,
         filtered_packages: &HashSet<&str>,
-        initial_workspace_version: Option<&Version>,
+        rolling_groups: &mut HashMap<String, RollingVersionGroup>,
     ) -> anyhow::Result<Option<Version>> {
         let workspace_manifest = LocalManifest::try_new(self.req.local_manifest())?;
         let workspace_dependencies = workspace_manifest.get_workspace_dependency_table();
@@ -483,8 +735,8 @@ impl Updater<'_> {
         loop {
             let workspace_version = align_workspace_versions(
                 planned_updates,
-                workspace_version_pkgs,
-                initial_workspace_version,
+                workspace_version_ctx.workspace_version_pkgs,
+                workspace_version_ctx.initial_workspace_version,
             );
             let mut changed_packages: Vec<(&Package, Version)> = planned_updates
                 .iter()
@@ -495,7 +747,7 @@ impl Updater<'_> {
                 // released (e.g. filtered by release_commits or with `release = false`).
                 // Its dependents must see the new version without releasing the member.
                 // `update_manifests` updates their requirements with the same rule.
-                for &p in inheriting_packages {
+                for &p in workspace_version_ctx.inheriting_packages {
                     if !processed.contains(p.name.as_str()) && &p.version != version {
                         changed_packages.push((p, version.clone()));
                     }
@@ -506,43 +758,20 @@ impl Updater<'_> {
                 if processed.contains(p.name.as_str()) {
                     continue;
                 }
-                let inherited_version = workspace_version
-                    .as_ref()
-                    .filter(|_| workspace_version_pkgs.contains(p.name.as_str()));
-                let Ok(deps) = p.dependencies_to_update(
-                    &changed_packages,
-                    workspace_dependencies,
-                    workspace_dir,
-                    self.req.should_use_git_only(&p.name),
-                ) else {
-                    continue;
-                };
-                let (change, version) = if !deps.is_empty() {
-                    let deps: Vec<&str> = deps.iter().map(|d| d.name.as_str()).collect();
-                    let next_version = if diff.is_version_published {
-                        patch_increment(&p.version)
-                    } else {
-                        p.version.clone()
-                    };
-                    (
-                        format!(
-                            "chore: updated the following local packages: {}",
-                            deps.join(", ")
-                        ),
-                        inherited_version
-                            .map_or(next_version.clone(), |v| next_version.max(v.clone())),
-                    )
-                } else if let Some(version) = inherited_version
-                    && version != &p.version
-                    && !filtered_packages.contains(p.name.as_str())
-                {
-                    // Unfiltered packages with commits are always planned already,
-                    // so this package has no commits to keep.
-                    (
-                        "chore: updated workspace version".to_string(),
-                        version.clone(),
-                    )
-                } else {
+                let inherited_version = workspace_version.as_ref().filter(|_| {
+                    workspace_version_ctx
+                        .workspace_version_pkgs
+                        .contains(p.name.as_str())
+                });
+                let Some((change, version)) = self.dependent_package_change(
+                    (p, diff),
+                    &mut changed_packages,
+                    (workspace_dependencies, workspace_dir),
+                    (inherited_version, filtered_packages),
+                    planned_updates,
+                    rolling_groups,
+                )?
+                else {
                     continue;
                 };
                 let update = PlannedUpdate {
@@ -570,6 +799,77 @@ impl Updater<'_> {
             if !any_package_updated {
                 return Ok(workspace_version);
             }
+        }
+    }
+
+    fn dependent_package_change(
+        &self,
+        (p, diff): (&Package, &Diff),
+        changed_packages: &mut [(&Package, Version)],
+        (workspace_dependencies, workspace_dir): (Option<&dyn toml_edit::TableLike>, &Utf8Path),
+        (inherited_version, filtered_packages): (Option<&Version>, &HashSet<&str>),
+        planned_updates: &mut [PlannedUpdate<'_>],
+        rolling_groups: &mut HashMap<String, RollingVersionGroup>,
+    ) -> anyhow::Result<Option<(String, Version)>> {
+        let p_rolling_group = self
+            .req
+            .get_package_config(&p.name)
+            .rolling_version_group()
+            .map(str::to_owned);
+        let Ok(deps) = p.dependencies_to_update(
+            changed_packages,
+            workspace_dependencies,
+            workspace_dir,
+            self.req.should_use_git_only(&p.name),
+            |dep_pkg| {
+                p_rolling_group.as_deref().is_some_and(|group| {
+                    self.req
+                        .get_package_config(&dep_pkg.name)
+                        .rolling_version_group()
+                        == Some(group)
+                })
+            },
+        ) else {
+            return Ok(None);
+        };
+        if !deps.is_empty() {
+            let change = format!(
+                "chore: updated the following local packages: {}",
+                deps.iter()
+                    .map(|d| d.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            let version = if let Some(group_name) = p_rolling_group.as_deref() {
+                self.rolling_dependent_version(
+                    p,
+                    diff,
+                    group_name,
+                    rolling_groups,
+                    planned_updates,
+                    changed_packages,
+                )?
+            } else {
+                let next_version = if diff.is_version_published {
+                    patch_increment(&p.version)
+                } else {
+                    p.version.clone()
+                };
+                inherited_version.map_or(next_version.clone(), |v| next_version.max(v.clone()))
+            };
+            Ok(Some((change, version)))
+        } else if let Some(version) = inherited_version
+            && version != &p.version
+            && !filtered_packages.contains(p.name.as_str())
+        {
+            // Unfiltered packages with commits are always planned already,
+            // so this package has no commits to keep.
+            Ok(Some((
+                "chore: updated workspace version".to_string(),
+                version.clone(),
+            )))
+        } else {
+            Ok(None)
         }
     }
 
@@ -1381,6 +1681,79 @@ mod tests {
             )
             .unwrap();
             assert_eq!(old_changelog.current().unwrap(), new.0);
+        }
+    }
+
+    #[test]
+    fn rolling_group_semver_incompatible_advances_from_group_anchor() {
+        for (stale_ver, anchor_ver, expected_next) in
+            [("0.1.0", "0.2.3", "0.3.0"), ("0.9.0", "1.2.3", "2.0.0")]
+        {
+            let dir = crate::fs_utils::Utf8TempDir::new().unwrap();
+            let root = dir.path();
+            crate::test_utils::write_package(&root.join("stale"), "stale", stale_ver, "");
+            crate::test_utils::write_package(&root.join("leader"), "leader", anchor_ver, "");
+            let manifest = root.join("Cargo.toml");
+            fs_err::write(
+                &manifest,
+                "[workspace]\nmembers = [\"stale\", \"leader\"]\nresolver = \"3\"\n",
+            )
+            .unwrap();
+            let _repo = git_cmd::Repo::init(root);
+            let metadata = cargo_utils::get_manifest_metadata(&manifest).unwrap();
+            let req = UpdateRequest::new(metadata.clone())
+                .unwrap()
+                .with_default_package_config(
+                    crate::UpdateConfig::default().with_rolling_version_group("core"),
+                );
+            let project = Project::new(
+                req.local_manifest(),
+                None,
+                &HashSet::new(),
+                req.cargo_metadata(),
+                &req,
+            )
+            .unwrap();
+            let updater = Updater {
+                project: &project,
+                req: &req,
+            };
+            let workspace_packages = metadata.workspace_packages();
+            let stale = workspace_packages
+                .iter()
+                .find(|p| p.name == "stale")
+                .unwrap();
+            let leader = workspace_packages
+                .iter()
+                .find(|p| p.name == "leader")
+                .unwrap();
+
+            let mut stale_diff = Diff::new(true);
+            stale_diff.commits.push(Commit::new(
+                NO_COMMIT_ID.to_string(),
+                "fix: remove fn".into(),
+            ));
+            stale_diff.set_semver_check(SemverCheck::Incompatible("breaking change".into()));
+            let leader_diff = Diff::new(true);
+
+            let owned_pkgs: Vec<Package> = workspace_packages.iter().map(|&p| p.clone()).collect();
+            let groups = updater
+                .get_rolling_version_groups(
+                    &owned_pkgs,
+                    &[(stale, stale_diff), (leader, leader_diff)],
+                )
+                .unwrap();
+            let group = &groups["core"];
+            assert_eq!(group.anchor.to_string(), anchor_ver);
+            assert_eq!(
+                group
+                    .next_version
+                    .as_ref()
+                    .map(ToString::to_string)
+                    .as_deref(),
+                Some(expected_next),
+                "stale={stale_ver}, anchor={anchor_ver}"
+            );
         }
     }
 }

@@ -111,6 +111,7 @@ the following sections:
   - [`max_analyze_commits`](#the-max_analyze_commits-field) - Limit commit analysis for unpublished
     packages.
   - [`repo_url`](#the-repo_url-field) — Repository URL.
+  - [`rolling_version_group`](#the-rolling_version_group-field) — Sparse rolling version group.
   - [`semver_check`](#the-semver_check-field) — Run [cargo-semver-checks].
   - [`semver_check_features`](#the-semver_check_features-field) — Feature sets to check with
     [cargo-semver-checks].
@@ -144,6 +145,7 @@ the following sections:
   - [`publish_all_features`](#the-publish_all_features-field-package-section)
     — Pass `--all-features` to `cargo publish`.
   - [`release`](#the-release-field-package-section) - Enable the processing of this package.
+  - [`rolling_version_group`](#the-rolling_version_group-field-package-section) — Sparse rolling version group.
   - [`semver_check`](#the-semver_check-field-package-section) — Run [cargo-semver-checks].
   - [`semver_check_features`](#the-semver_check_features-field-package-section) — Feature sets
     to check with [cargo-semver-checks].
@@ -812,6 +814,39 @@ It is used to generate the changelog release link and open the PR.
 Normally, you don't need to set this field,
 because release-plz defaults to the URL of the default git remote.
 
+#### The `rolling_version_group` field
+
+The name of a group of packages that share a sparse rolling version counter.
+
+Unlike [`version_group`](#the-version_group-field) (which bumps all members in lockstep),
+a `rolling_version_group` advances a shared version counter anchored at the highest current
+version among releasable members of the group, while leaving untouched non-dependent packages
+at their existing version:
+
+- When one or more packages in the group need a version bump (via commits or
+  [cargo-semver-checks]), the rolling version advances from the highest current version in
+  the group using the highest bump kind among the changed packages.
+- Changed packages and packages that depend (directly or transitively) on a package that
+  rolled also roll to that same new global version, updating their dependency requirements
+  accordingly.
+- Packages that neither changed nor depend on a package that rolled stay at their current
+  version and are not published.
+- When a previously untouched package later changes (or depends on one that changes), it
+  rolls forward from the group's highest current version rather than its own older version.
+
+```toml
+[workspace]
+rolling_version_group = "my-workspace"
+```
+
+:::note
+Packages in a `rolling_version_group` must declare an explicit `version` in their
+`Cargo.toml` (not `version.workspace = true`), so untouched packages can remain at their
+previous versions. `rolling_version_group` and `version_group` are mutually exclusive.
+:::
+
+This field can be overridden in the [`[package]`](#the-package-section) section.
+
 #### The `semver_check` field
 
 With this field, you can tell release-plz to run [cargo-semver-checks] to check
@@ -999,6 +1034,10 @@ Overrides the [`workspace.publish_all_features`](#the-publish_all_features-field
 #### The `release` field (`package` section)
 
 Overrides the [`workspace.release`](#the-release-field) field.
+
+#### The `rolling_version_group` field (`package` section)
+
+Overrides the [`workspace.rolling_version_group`](#the-rolling_version_group-field) field.
 
 #### The `semver_check` field (`package` section)
 

@@ -1537,3 +1537,538 @@ fn workspace_update_command(temp_dir: &Utf8TempDir, repo: &Repo) -> assert_cmd::
         .env("CARGO_NET_OFFLINE", "true");
     cmd
 }
+
+/// Sync the mock `registry` workspace to match the current `project` workspace and tag
+/// newly bumped versions, simulating a completed release before the next release cycle.
+fn simulate_release(temp_dir: &Utf8TempDir, repo: &Repo, released: &[(&str, &str)]) {
+    repo.add_all_and_commit("chore: release").unwrap();
+    for (name, version) in released {
+        repo.tag_lightweight(&format!("{name}-v{version}")).unwrap();
+    }
+    let project_dir = repo.directory();
+    let registry_dir = temp_dir.path().join("registry");
+    fs_err::copy(
+        project_dir.join("Cargo.toml"),
+        registry_dir.join("Cargo.toml"),
+    )
+    .unwrap();
+    for package in locked_metadata(project_dir).workspace_packages() {
+        let name = package.name.as_str();
+        fs_err::copy(
+            project_dir.join(name).join("Cargo.toml"),
+            registry_dir.join(name).join("Cargo.toml"),
+        )
+        .unwrap();
+        fs_err::copy(
+            project_dir.join(name).join("src/lib.rs"),
+            registry_dir.join(name).join("src/lib.rs"),
+        )
+        .unwrap();
+    }
+    generate_lockfile(&registry_dir);
+}
+
+#[test]
+fn rolling_version_group_leaf_change_only_bumps_leaf() {
+    let (temp_dir, repo) = released_workspace(
+        &[
+            ("root", "version = \"0.1.0\"\n"),
+            (
+                "mid",
+                "version = \"0.1.0\"\n[dependencies]\nroot = { path = \"../root\", version = \"0.1.0\" }\n",
+            ),
+            (
+                "leaf",
+                "version = \"0.1.0\"\n[dependencies]\nmid = { path = \"../mid\", version = \"0.1.0\" }\n",
+            ),
+            ("other", "version = \"0.1.0\"\n"),
+        ],
+        "",
+        "[workspace]\nsemver_check = false\nrolling_version_group = \"core\"\n",
+    );
+    change_package(&repo, "leaf", "fix: fix leaf");
+
+    let summary = run_workspace_update(&temp_dir, &repo, None);
+
+    assert_locked_versions(
+        repo.directory(),
+        &[
+            ("root", "0.1.0"),
+            ("mid", "0.1.0"),
+            ("leaf", "0.1.1"),
+            ("other", "0.1.0"),
+        ],
+    );
+    assert!(summary.contains("`leaf`: 0.1.0 -> 0.1.1"), "{summary}");
+    for untouched in ["root", "mid", "other"] {
+        assert!(!summary.contains(&format!("`{untouched}`")), "{summary}");
+        assert!(
+            !repo
+                .directory()
+                .join(untouched)
+                .join("CHANGELOG.md")
+                .exists(),
+            "{untouched} should not have a changelog"
+        );
+    }
+}
+
+#[test]
+fn rolling_version_group_mid_tier_change_rolls_dependents_only() {
+    let (temp_dir, repo) = released_workspace(
+        &[
+            ("root", "version = \"0.1.0\"\n"),
+            (
+                "mid",
+                "version = \"0.1.0\"\n[dependencies]\nroot = { path = \"../root\", version = \"0.1.0\" }\n",
+            ),
+            (
+                "leaf",
+                "version = \"0.1.0\"\n[dependencies]\nmid = { path = \"../mid\", version = \"0.1.0\" }\n",
+            ),
+            (
+                "sibling",
+                "version = \"0.1.0\"\n[dependencies]\nroot = { path = \"../root\", version = \"0.1.0\" }\n",
+            ),
+        ],
+        "",
+        "[workspace]\nsemver_check = false\nrolling_version_group = \"core\"\n",
+    );
+    change_package(&repo, "mid", "fix: fix mid");
+
+    let summary = run_workspace_update(&temp_dir, &repo, None);
+
+    assert_locked_versions(
+        repo.directory(),
+        &[
+            ("root", "0.1.0"),
+            ("mid", "0.1.1"),
+            ("leaf", "0.1.1"),
+            ("sibling", "0.1.0"),
+        ],
+    );
+    assert!(summary.contains("`mid`: 0.1.0 -> 0.1.1"), "{summary}");
+    assert!(summary.contains("`leaf`: 0.1.0 -> 0.1.1"), "{summary}");
+    assert!(!summary.contains("`root`"), "{summary}");
+    assert!(!summary.contains("`sibling`"), "{summary}");
+    let leaf_manifest = fs_err::read_to_string(repo.directory().join("leaf/Cargo.toml")).unwrap();
+    assert!(
+        leaf_manifest.contains("version = \"0.1.1\""),
+        "{leaf_manifest}"
+    );
+}
+
+#[test]
+fn rolling_version_group_root_change_rolls_all_transitive_dependents_and_workspace_deps() {
+    let (temp_dir, repo) = released_workspace(
+        &[
+            ("root", "version = \"0.1.0\"\n"),
+            (
+                "mid",
+                "version = \"0.1.0\"\n[dependencies]\nroot.workspace = true\n",
+            ),
+            (
+                "sibling",
+                "version = \"0.1.0\"\n[dependencies]\nroot.workspace = true\n",
+            ),
+            (
+                "leaf",
+                "version = \"0.1.0\"\n[dependencies]\nmid.workspace = true\nsibling.workspace = true\n",
+            ),
+            ("isolated", "version = \"0.1.0\"\n"),
+        ],
+        "\n[workspace.dependencies]\n\
+         root = { path = \"root\", version = \"0.1.0\" }\n\
+         mid = { path = \"mid\", version = \"0.1.0\" }\n\
+         sibling = { path = \"sibling\", version = \"0.1.0\" }\n\
+         isolated = { path = \"isolated\", version = \"0.1.0\" }\n",
+        "[workspace]\nsemver_check = false\nrolling_version_group = \"core\"\n",
+    );
+    change_package(&repo, "root", "fix: fix root");
+
+    let summary = run_workspace_update(&temp_dir, &repo, None);
+
+    assert_locked_versions(
+        repo.directory(),
+        &[
+            ("root", "0.1.1"),
+            ("mid", "0.1.1"),
+            ("sibling", "0.1.1"),
+            ("leaf", "0.1.1"),
+            ("isolated", "0.1.0"),
+        ],
+    );
+    assert!(!summary.contains("`isolated`"), "{summary}");
+    let root_manifest = fs_err::read_to_string(repo.directory().join("Cargo.toml")).unwrap();
+    assert!(
+        root_manifest.contains("root = { path = \"root\", version = \"0.1.1\" }"),
+        "{root_manifest}"
+    );
+    assert!(
+        root_manifest.contains("mid = { path = \"mid\", version = \"0.1.1\" }"),
+        "{root_manifest}"
+    );
+    assert!(
+        root_manifest.contains("sibling = { path = \"sibling\", version = \"0.1.1\" }"),
+        "{root_manifest}"
+    );
+    assert!(
+        root_manifest.contains("isolated = { path = \"isolated\", version = \"0.1.0\" }"),
+        "{root_manifest}"
+    );
+}
+
+#[test]
+fn rolling_version_group_mixed_patch_and_minor_rolls_by_minor() {
+    let (temp_dir, repo) = released_workspace(
+        &[
+            ("a", "version = \"0.1.0\"\n"),
+            (
+                "b",
+                "version = \"0.1.0\"\n[dependencies]\na = { path = \"../a\", version = \"0.1.0\" }\n",
+            ),
+            ("c", "version = \"0.1.0\"\n"),
+            ("d", "version = \"0.1.0\"\n"),
+        ],
+        "",
+        "[workspace]\nsemver_check = false\nfeatures_always_increment_minor = true\nrolling_version_group = \"core\"\n",
+    );
+    change_package(&repo, "a", "fix: patch a");
+    change_package(&repo, "c", "feat: minor c");
+
+    let summary = run_workspace_update(&temp_dir, &repo, None);
+
+    assert_locked_versions(
+        repo.directory(),
+        &[
+            ("a", "0.2.0"),
+            ("b", "0.2.0"),
+            ("c", "0.2.0"),
+            ("d", "0.1.0"),
+        ],
+    );
+    assert!(summary.contains("`a`: 0.1.0 -> 0.2.0"), "{summary}");
+    assert!(summary.contains("`b`: 0.1.0 -> 0.2.0"), "{summary}");
+    assert!(summary.contains("`c`: 0.1.0 -> 0.2.0"), "{summary}");
+    assert!(!summary.contains("`d`"), "{summary}");
+    let b_manifest = fs_err::read_to_string(repo.directory().join("b/Cargo.toml")).unwrap();
+    assert!(b_manifest.contains("version = \"0.2.0\""), "{b_manifest}");
+}
+
+#[test]
+fn rolling_version_group_subsequent_releases_roll_from_highest_group_version() {
+    let (temp_dir, repo) = released_workspace(
+        &[
+            ("root", "version = \"0.1.0\"\n"),
+            (
+                "mid",
+                "version = \"0.1.0\"\n[dependencies]\nroot.workspace = true\n",
+            ),
+            (
+                "leaf",
+                "version = \"0.1.0\"\n[dependencies]\nmid.workspace = true\n",
+            ),
+            ("other", "version = \"0.1.0\"\n"),
+        ],
+        "\n[workspace.dependencies]\n\
+         root = { path = \"root\", version = \"0.1.0\" }\n\
+         mid = { path = \"mid\", version = \"0.1.0\" }\n",
+        "[workspace]\nsemver_check = false\nfeatures_always_increment_minor = true\nrolling_version_group = \"zxcide\"\n",
+    );
+
+    // Release 1: leaf changes with a patch -> only leaf rolls to 0.1.1.
+    change_package(&repo, "leaf", "fix: fix leaf");
+    run_workspace_update(&temp_dir, &repo, None);
+    assert_locked_versions(
+        repo.directory(),
+        &[
+            ("root", "0.1.0"),
+            ("mid", "0.1.0"),
+            ("leaf", "0.1.1"),
+            ("other", "0.1.0"),
+        ],
+    );
+    simulate_release(&temp_dir, &repo, &[("leaf", "0.1.1")]);
+
+    // Release 2: untouched `other` (still at 0.1.0) gets a feature -> advances from group
+    // highest (0.1.1) by minor to 0.2.0!
+    change_package(&repo, "other", "feat: add feature to other");
+    run_workspace_update(&temp_dir, &repo, None);
+    assert_locked_versions(
+        repo.directory(),
+        &[
+            ("root", "0.1.0"),
+            ("mid", "0.1.0"),
+            ("leaf", "0.1.1"),
+            ("other", "0.2.0"),
+        ],
+    );
+    simulate_release(&temp_dir, &repo, &[("other", "0.2.0")]);
+
+    // Release 3: untouched `root` (still at 0.1.0) gets a patch -> advances from group
+    // highest (0.2.0) by patch to 0.2.1; `mid` (0.1.0) and `leaf` (0.1.1) transitively
+    // roll to 0.2.1, while `other` stays at 0.2.0!
+    change_package(&repo, "root", "fix: fix root");
+    let summary = run_workspace_update(&temp_dir, &repo, None);
+    assert_locked_versions(
+        repo.directory(),
+        &[
+            ("root", "0.2.1"),
+            ("mid", "0.2.1"),
+            ("leaf", "0.2.1"),
+            ("other", "0.2.0"),
+        ],
+    );
+    assert!(summary.contains("`root`: 0.1.0 -> 0.2.1"), "{summary}");
+    assert!(summary.contains("`mid`: 0.1.0 -> 0.2.1"), "{summary}");
+    assert!(summary.contains("`leaf`: 0.1.1 -> 0.2.1"), "{summary}");
+    assert!(!summary.contains("`other`"), "{summary}");
+
+    let root_manifest = fs_err::read_to_string(repo.directory().join("Cargo.toml")).unwrap();
+    assert!(
+        root_manifest.contains("root = { path = \"root\", version = \"0.2.1\" }"),
+        "{root_manifest}"
+    );
+    assert!(
+        root_manifest.contains("mid = { path = \"mid\", version = \"0.2.1\" }"),
+        "{root_manifest}"
+    );
+}
+
+#[test]
+fn rolling_version_group_transitive_dependents_roll_even_with_coarse_requirements() {
+    let (temp_dir, repo) = released_workspace(
+        &[
+            ("a", "version = \"0.1.0\"\n"),
+            (
+                "b",
+                "version = \"0.1.0\"\n[dependencies]\na = { path = \"../a\", version = \"0.1\" }\n",
+            ),
+            (
+                "c",
+                "version = \"0.1.0\"\n[dependencies]\nb = { path = \"../b\", version = \"0.1\" }\n",
+            ),
+            ("d", "version = \"0.2.0\"\n"),
+        ],
+        "",
+        "[workspace]\nsemver_check = false\nrolling_version_group = \"core\"\n",
+    );
+    change_package(&repo, "a", "fix: fix a");
+
+    let summary = run_workspace_update(&temp_dir, &repo, None);
+
+    assert_locked_versions(
+        repo.directory(),
+        &[
+            ("a", "0.2.1"),
+            ("b", "0.2.1"),
+            ("c", "0.2.1"),
+            ("d", "0.2.0"),
+        ],
+    );
+    assert!(summary.contains("`a`: 0.1.0 -> 0.2.1"), "{summary}");
+    assert!(summary.contains("`b`: 0.1.0 -> 0.2.1"), "{summary}");
+    assert!(summary.contains("`c`: 0.1.0 -> 0.2.1"), "{summary}");
+    assert!(!summary.contains("`d`"), "{summary}");
+    // Coarse `0.1` requirements also upgrade to `0.2` when crossing a minor boundary.
+    let b_manifest = fs_err::read_to_string(repo.directory().join("b/Cargo.toml")).unwrap();
+    let c_manifest = fs_err::read_to_string(repo.directory().join("c/Cargo.toml")).unwrap();
+    assert!(b_manifest.contains("version = \"0.2\""), "{b_manifest}");
+    assert!(c_manifest.contains("version = \"0.2\""), "{c_manifest}");
+}
+
+#[test]
+fn rolling_version_group_transitive_dependents_roll_on_same_minor_coarse_patch() {
+    let (temp_dir, repo) = released_workspace(
+        &[
+            ("a", "version = \"0.1.0\"\n"),
+            (
+                "b",
+                "version = \"0.1.0\"\n[dependencies]\na = { path = \"../a\", version = \"0.1\" }\n",
+            ),
+            (
+                "c",
+                "version = \"0.1.0\"\n[dependencies]\nb = { path = \"../b\", version = \"0.1\" }\n",
+            ),
+            ("d", "version = \"0.1.0\"\n"),
+        ],
+        "",
+        "[workspace]\nsemver_check = false\nrolling_version_group = \"core\"\n",
+    );
+    change_package(&repo, "a", "fix: patch a");
+
+    let summary = run_workspace_update(&temp_dir, &repo, None);
+
+    assert_locked_versions(
+        repo.directory(),
+        &[
+            ("a", "0.1.1"),
+            ("b", "0.1.1"),
+            ("c", "0.1.1"),
+            ("d", "0.1.0"),
+        ],
+    );
+    assert!(summary.contains("`a`: 0.1.0 -> 0.1.1"), "{summary}");
+    assert!(summary.contains("`b`: 0.1.0 -> 0.1.1"), "{summary}");
+    assert!(summary.contains("`c`: 0.1.0 -> 0.1.1"), "{summary}");
+    assert!(!summary.contains("`d`"), "{summary}");
+}
+
+#[test]
+fn rolling_version_group_external_dependency_advances_rolling_counter() {
+    let (temp_dir, repo) = released_workspace(
+        &[
+            ("ext", "version = \"1.0.0\"\n"),
+            (
+                "a",
+                "version = \"0.1.0\"\n[dependencies]\next = { path = \"../ext\", version = \"1.0.0\" }\n",
+            ),
+            (
+                "b",
+                "version = \"0.1.0\"\n[dependencies]\na = { path = \"../a\", version = \"0.1.0\" }\n",
+            ),
+            ("c", "version = \"0.2.0\"\n"),
+        ],
+        "",
+        "[workspace]\nsemver_check = false\n\
+         [[package]]\nname = \"a\"\nrolling_version_group = \"core\"\n\
+         [[package]]\nname = \"b\"\nrolling_version_group = \"core\"\n\
+         [[package]]\nname = \"c\"\nrolling_version_group = \"core\"\n",
+    );
+    change_package(&repo, "ext", "feat: update ext");
+
+    let summary = run_workspace_update(&temp_dir, &repo, None);
+
+    assert_locked_versions(
+        repo.directory(),
+        &[
+            ("ext", "1.1.0"),
+            ("a", "0.2.1"),
+            ("b", "0.2.1"),
+            ("c", "0.2.0"),
+        ],
+    );
+    assert!(summary.contains("`ext`: 1.0.0 -> 1.1.0"), "{summary}");
+    assert!(summary.contains("`a`: 0.1.0 -> 0.2.1"), "{summary}");
+    assert!(summary.contains("`b`: 0.1.0 -> 0.2.1"), "{summary}");
+    assert!(!summary.contains("`c`"), "{summary}");
+}
+
+#[test]
+fn rolling_version_group_rejects_inherited_workspace_version_and_allows_unpublishable_member() {
+    // A releasable member inheriting `workspace.package.version` must be rejected.
+    let (temp_dir, repo) = released_workspace(
+        &[
+            ("a", "version.workspace = true\n"),
+            ("b", "version.workspace = true\n"),
+        ],
+        "\n[workspace.package]\nversion = \"0.1.0\"\n",
+        "[workspace]\nsemver_check = false\nrolling_version_group = \"core\"\n",
+    );
+    change_package(&repo, "a", "fix: update a");
+
+    let output = workspace_update_command(&temp_dir, &repo)
+        .assert()
+        .failure()
+        .get_output()
+        .stderr
+        .clone();
+    let stderr = String::from_utf8(output).unwrap();
+    assert!(
+        stderr.contains("version.workspace = true"),
+        "expected clear error about inherited workspace version, got: {stderr}"
+    );
+
+    // An unpublishable helper crate (like `xtask`) inheriting `workspace.package.version`
+    // is ignored by release-plz and must not block a workspace-wide `rolling_version_group`.
+    let (temp_dir, repo) = released_workspace(
+        &[
+            ("a", "version = \"0.1.0\"\n"),
+            ("b", "version = \"0.1.0\"\n"),
+            ("xtask", "version.workspace = true\npublish = false\n"),
+        ],
+        "\n[workspace.package]\nversion = \"0.1.0\"\n",
+        "[workspace]\nsemver_check = false\nrolling_version_group = \"core\"\n",
+    );
+    change_package(&repo, "a", "fix: update a");
+
+    run_workspace_update(&temp_dir, &repo, None);
+
+    assert_locked_versions(
+        repo.directory(),
+        &[("a", "0.1.1"), ("b", "0.1.0"), ("xtask", "0.1.0")],
+    );
+}
+
+#[test]
+fn rolling_version_group_respects_release_commits_filter() {
+    let (temp_dir, repo) = released_workspace(
+        &[
+            ("a", "version = \"0.1.0\"\n"),
+            (
+                "b",
+                "version = \"0.1.0\"\n[dependencies]\na = { path = \"../a\", version = \"0.1.0\" }\n",
+            ),
+            ("c", "version = \"0.1.0\"\n"),
+        ],
+        "",
+        "[workspace]\nsemver_check = false\nrelease_commits = \"^feat:\"\nrolling_version_group = \"core\"\n",
+    );
+    change_package(&repo, "a", "feat: add feature to a");
+    change_package(&repo, "c", "chore: internal cleanup in c");
+
+    let summary = run_workspace_update(&temp_dir, &repo, None);
+
+    assert_locked_versions(
+        repo.directory(),
+        &[("a", "0.1.1"), ("b", "0.1.1"), ("c", "0.1.0")],
+    );
+    assert!(summary.contains("`a`: 0.1.0 -> 0.1.1"), "{summary}");
+    assert!(summary.contains("`b`: 0.1.0 -> 0.1.1"), "{summary}");
+    assert!(!summary.contains("`c`"), "{summary}");
+}
+
+#[test]
+fn rolling_version_group_works_in_git_only_mode() {
+    let (temp_dir, repo) = released_workspace(
+        &[
+            ("core", "version = \"0.1.0\"\n"),
+            (
+                "cli",
+                "version = \"0.1.0\"\n[dependencies]\ncore = { path = \"../core\" }\n",
+            ),
+            ("docs", "version = \"0.1.0\"\n"),
+        ],
+        "",
+        "[workspace]\ngit_only = true\npublish = false\nsemver_check = false\nrolling_version_group = \"app\"\n",
+    );
+
+    // Release 1: only `docs` changes -> only `docs` rolls to 0.1.1.
+    change_package(&repo, "docs", "fix: update docs");
+    release_plz_cmd(&temp_dir.path().join("target"))
+        .current_dir(repo.directory())
+        .arg("update")
+        .env("CARGO_NET_OFFLINE", "true")
+        .assert()
+        .success();
+    assert_locked_versions(
+        repo.directory(),
+        &[("core", "0.1.0"), ("cli", "0.1.0"), ("docs", "0.1.1")],
+    );
+    repo.add_all_and_commit("chore: release docs 0.1.1")
+        .unwrap();
+    repo.tag_lightweight("docs-v0.1.1").unwrap();
+
+    // Release 2: `core` changes -> `core` and `cli` roll from 0.1.1 to 0.1.2; `docs` stays 0.1.1.
+    change_package(&repo, "core", "fix: update core");
+    release_plz_cmd(&temp_dir.path().join("target"))
+        .current_dir(repo.directory())
+        .arg("update")
+        .env("CARGO_NET_OFFLINE", "true")
+        .assert()
+        .success();
+    assert_locked_versions(
+        repo.directory(),
+        &[("core", "0.1.2"), ("cli", "0.1.2"), ("docs", "0.1.1")],
+    );
+}

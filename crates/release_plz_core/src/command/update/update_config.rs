@@ -43,6 +43,13 @@ pub struct UpdateConfig {
     /// features. A set enables only its features. `default` enables the default features,
     /// if any.
     pub semver_check_features: Option<Vec<Vec<String>>>,
+    /// Name of a sparse rolling version group.
+    /// Packages in the same rolling version group share a global version counter anchored
+    /// at the highest current version in the group. When any member changes, the counter
+    /// advances using the highest bump kind among changed members; changed members and
+    /// their direct or transitive dependents roll to that version, while untouched
+    /// non-dependent members stay at their current version.
+    pub rolling_version_group: Option<String>,
 }
 
 /// Package-specific config
@@ -101,6 +108,11 @@ impl PackageUpdateConfig {
     pub fn semver_check_features(&self) -> Option<&[Vec<String>]> {
         self.generic.semver_check_features.as_deref()
     }
+
+    #[must_use]
+    pub fn rolling_version_group(&self) -> Option<&str> {
+        self.generic.rolling_version_group.as_deref()
+    }
 }
 
 impl Default for UpdateConfig {
@@ -119,6 +131,7 @@ impl Default for UpdateConfig {
             publish_features: vec![],
             publish_all_features: false,
             semver_check_features: None,
+            rolling_version_group: None,
         }
     }
 }
@@ -150,6 +163,13 @@ impl UpdateConfig {
 
     pub fn with_publish(self, publish: bool) -> Self {
         Self { publish, ..self }
+    }
+
+    pub fn with_rolling_version_group(self, rolling_version_group: impl Into<String>) -> Self {
+        Self {
+            rolling_version_group: Some(rolling_version_group.into()),
+            ..self
+        }
     }
 
     pub fn version_updater(&self) -> Result<VersionUpdater, regex::Error> {

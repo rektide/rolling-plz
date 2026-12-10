@@ -68,6 +68,7 @@
         "release_always": null,
         "release_commits": null,
         "repo_url": null,
+        "rolling_version_group": null,
         "semver_check": null,
         "semver_check_features": null
       }
@@ -467,6 +468,15 @@
             "null"
           ]
         },
+        "rolling_version_group": {
+          "title": "Rolling Version Group",
+          "description": "The name of a group of packages that share a sparse rolling version counter.\nWhen one or more packages in the group change, the shared version advances from\nthe highest current version in the group using the highest bump kind among the\nchanged packages. Changed packages and packages that depend (directly or\ntransitively) on them roll to that new version, while untouched non-dependent\npackages stay at their current version.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
         "semver_check": {
           "title": "Semver Check",
           "description": "Controls when to run cargo-semver-checks.\nIf unspecified, run cargo-semver-checks if the package is a library.",
@@ -843,6 +853,15 @@
             "null"
           ],
           "format": "uri"
+        },
+        "rolling_version_group": {
+          "title": "Rolling Version Group",
+          "description": "The name of a group of packages that share a sparse rolling version counter.\nWhen one or more packages in the group change, the shared version advances from\nthe highest current version in the group using the highest bump kind among the\nchanged packages. Changed packages and packages that depend (directly or\ntransitively) on them roll to that new version, while untouched non-dependent\npackages stay at their current version.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
         },
         "semver_check": {
           "title": "Semver Check",

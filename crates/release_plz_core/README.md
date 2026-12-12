@@ -1,4 +1,4 @@
-# rolling_plz_core
+# `rolling_plz_core`
 
 The Rust library behind [rolling-plz](https://github.com/rektide/rolling-plz),
 a fork of [release-plz](https://github.com/release-plz/release-plz) by Marco Ieni

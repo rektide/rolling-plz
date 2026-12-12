@@ -14,7 +14,7 @@ sources:
 # Publishing rolling-plz
 
 Publish to crates.io **locally with Cargo**. The CLI (`rolling-plz`) depends on the
-library (`rolling_plz_core`), so Cargo publishes the library first. GitHub Actions
+library (`rolling-plz-core`), so Cargo publishes the library first. GitHub Actions
 handles CI and container images only.
 
 ## Prepare the release
@@ -28,12 +28,12 @@ locally to prepare changes, review the diff and commit it before packaging.
 
 Use explicit package names. Cargo doesn't read [rolling-plz.toml](rolling-plz.toml),
 so `--workspace` would include upstream helpers. For a CLI-only release, omit
-`-p rolling_plz_core` from both commands.
+`-p rolling-plz-core` from both commands.
 
 Build both archives together so Cargo can verify the CLI against the unpublished library:
 
 ```sh
-cargo publish --dry-run --locked -p rolling_plz_core -p rolling-plz
+cargo publish --dry-run --locked -p rolling-plz-core -p rolling-plz
 ```
 
 The dry run checks packaging and compilation. Authenticate locally with `cargo login`
@@ -41,11 +41,11 @@ if needed. The first upload of each new name requires `publish-new` permission;
 subsequent versions need `publish-update`. Publish the same revision:
 
 ```sh
-cargo publish --locked -p rolling_plz_core -p rolling-plz
+cargo publish --locked -p rolling-plz-core -p rolling-plz
 ```
 
 Cargo publishes in dependency order. If only the library succeeds, wait for
-`rolling_plz_core` to appear in the index and retry just `cargo publish --locked -p rolling-plz`.
+`rolling-plz-core` to appear in the index and retry just `cargo publish --locked -p rolling-plz`.
 
 ## Tag the published revision
 
@@ -53,7 +53,7 @@ Cargo doesn't create Git tags. After the uploads succeed, tag each published cra
 and advance `rolling`. For example, with `main` still at the `0.1.0` revision:
 
 ```sh
-jj tag set -r main rolling_plz_core-v0.1.0 rolling-plz-v0.1.0
+jj tag set -r main rolling-plz-core-v0.1.0 rolling-plz-v0.1.0
 jj tag set -r main --allow-move rolling
 ```
 

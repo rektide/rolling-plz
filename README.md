@@ -30,11 +30,11 @@ transitive dependents and updates dependency requirements, including `[workspace
 
 ## Get started
 
-Install the CLI from the floating `rolling` Git tag. The `rolling-plz` binary can
+Install the CLI from [crates.io](https://crates.io/crates/rolling-plz). The `rolling-plz` binary can
 coexist with `release-plz`.
 
 ```sh
-cargo install --locked --git https://github.com/rektide/rolling-plz --tag rolling rolling-plz
+cargo install --locked rolling-plz
 ```
 
 To opt in for the whole workspace, create `rolling-plz.toml` beside the root `Cargo.toml`:
@@ -87,10 +87,10 @@ first, then the corresponding `release-plz` names. Use `--config PATH` to select
 
 ## Other ways to use rolling-plz
 
-For a published version from crates.io:
+To install from the floating `rolling` Git tag:
 
 ```sh
-cargo install --locked rolling-plz
+cargo install --locked --git https://github.com/rektide/rolling-plz --tag rolling rolling-plz
 ```
 
 For Linux on amd64 or arm64, run the `rolling` container in your workspace:
@@ -99,7 +99,7 @@ For Linux on amd64 or arm64, run the `rolling` container in your workspace:
 docker run --rm -v "$PWD:/app" -w /app ghcr.io/rektide/rolling-plz:rolling update
 ```
 
-To plan releases from Rust, use [rolling_plz_core](https://github.com/rektide/rolling-plz/tree/main/crates/release_plz_core).
+To plan releases from Rust, use [rolling-plz-core](https://crates.io/crates/rolling-plz-core).
 Maintainers can find the release procedure in the [publishing guide](https://github.com/rektide/rolling-plz/blob/main/PUBLISHING.md).
 
 ## Credits and license

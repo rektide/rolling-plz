@@ -4376,7 +4376,7 @@ dependencies = [
  "git_cmd",
  "regex",
  "reqwest",
- "rolling_plz_core",
+ "rolling-plz-core",
  "schemars",
  "secrecy 0.10.3",
  "serde",
@@ -4393,7 +4393,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "rolling_plz_core"
+name = "rolling-plz-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",

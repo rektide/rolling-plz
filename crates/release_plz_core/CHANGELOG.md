@@ -1,6 +1,6 @@
 # Changelog
 
-`rolling_plz_core` is a fork of `release_plz_core`. For changes before the fork, see the
+`rolling-plz-core` is a fork of `release_plz_core`. For changes before the fork, see the
 [upstream library changelog](https://github.com/release-plz/release-plz/blob/f682d4f0a91ecdac36e6d3b44a25f2604e4fbe7e/crates/release_plz_core/CHANGELOG.md).
 
 ## [Unreleased]

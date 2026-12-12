@@ -6,5 +6,5 @@
   * Isolate each change vs upstream into its own feature branch based on upstream `main@origin`, rather than stacking features in one linear line; re-integrate feature branches onto `main` as we work.
   * Record major milestones with jj bookmarks named `<feature>-<subfeature?>-<YYYYMMDD>` (e.g. `rolling-version-group-20261209`, `rolling-plz-brand-20261210`).
   * `rolling` is the floating git tag (and container image tag) tracking the latest release.
-  * Fork crate versions (`rolling-plz`, `rolling_plz_core`) start at `0.1.0`; when tracking upstream `main`, follow upstream major/minor/patch bumps locally.
-  * Distribute via crates.io (`rolling_plz_core`, `rolling-plz`) and GHCR container images (OCI owner/vendor `superbfowle.at`); do not add GitHub Releases.
+  * Fork crate versions (`rolling-plz`, `rolling-plz-core`) start at `0.1.0`; when tracking upstream `main`, follow upstream major/minor/patch bumps locally.
+  * Publish `rolling-plz-core` and `rolling-plz` locally with Cargo to crates.io. Distribute container images through GHCR (OCI owner/vendor `superbfowle.at`); do not add GitHub Releases.

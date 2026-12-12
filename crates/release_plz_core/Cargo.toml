@@ -1,5 +1,5 @@
 [package]
-name = "rolling_plz_core"
+name = "rolling-plz-core"
 version = "0.1.0"
 edition.workspace = true
 description = "Release planning for rolling-plz, a release-plz fork that shares one version sequence across a group of crates"

@@ -17,13 +17,13 @@ commit_parsers = [
 ]
 
 [[package]]
-name = "rolling_plz_core"
+name = "rolling-plz-core"
 release = true
 git_release_enable = false
 
 [[package]]
 name = "rolling-plz"
 release = true
-changelog_include = ["rolling_plz_core"] # include commits from `rolling_plz_core` in the changelog
+changelog_include = ["rolling-plz-core"]
 changelog_path = "./CHANGELOG.md"
 git_release_enable = false

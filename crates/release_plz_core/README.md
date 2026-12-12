@@ -1,4 +1,4 @@
-# `rolling_plz_core`
+# `rolling-plz-core`
 
 The Rust library behind [rolling-plz](https://github.com/rektide/rolling-plz),
 a fork of [release-plz](https://github.com/release-plz/release-plz) by Marco Ieni
@@ -10,6 +10,8 @@ skipped `1.5.0`, its next patch can go from `1.4.0` straight to `1.5.1`.
 See the [worked example](https://github.com/rektide/rolling-plz#how-rolling-releases-work).
 
 ## Preview a workspace release
+
+Add the package with `cargo add rolling-plz-core`. In Rust, import it as `rolling_plz_core`.
 
 Use `UpdateConfig::with_rolling_version_group` to set the group for the workspace.
 `next_versions` calculates a plan without editing your checkout. This example uses

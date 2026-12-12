@@ -4,24 +4,25 @@ toc_max_heading_level: 4
 
 # Configuration
 
-This section describes how you can customize the behavior of release-plz
-with the `release-plz.toml` file.
-
-This configuration file is optional — release-plz is designed to work out of the box,
-with decent defaults.
+`rolling-plz` is a fork of [release-plz](https://github.com/release-plz/release-plz).
+It accepts upstream configuration files and adds `rolling_version_group` for
+workspaces that [share a release sequence](https://github.com/rektide/rolling-plz#how-rolling-releases-work).
+Use `rolling-plz` in place of `release-plz` in the upstream examples below.
 
 :::tip
-If you are just trying out release-plz, you can skip this section and come back to it later.
-If you are using release-plz to release important projects, make sure to check the
-[`release_always`](#the-release_always-field) field.
+Configuration is optional. Before automating publication, check the
+[`release_always`](#the-release_always-field) setting.
 :::
 
-Release-plz looks for the configuration file in the directory where you run it,
-checking these paths in order and using the first one that exists:
+Pass `--config PATH` to select a file. Otherwise, `rolling-plz` uses the first
+file it finds in this order, relative to the directory where you run it:
 
-1. `release-plz.toml`
-2. `.release-plz.toml`
-3. `.config/release-plz.toml`
+1. `rolling-plz.toml`
+2. `.rolling-plz.toml`
+3. `.config/rolling-plz.toml`
+4. `release-plz.toml`
+5. `.release-plz.toml`
+6. `.config/release-plz.toml`
 
 ## Example
 

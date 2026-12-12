@@ -2,7 +2,7 @@
   "$id": "https://raw.githubusercontent.com/rektide/rolling-plz/rolling/.schema/latest.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Config",
-  "description": "You can find the documentation of the configuration file\n[here](https://release-plz.dev/docs/config).",
+  "description": "[Configuration reference for rolling-plz](https://github.com/rektide/rolling-plz/blob/main/website/docs/config.md).",
   "type": "object",
   "properties": {
     "changelog": {

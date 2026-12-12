@@ -12,8 +12,7 @@ use url::Url;
 
 use crate::changelog_config::ChangelogCfg;
 
-/// You can find the documentation of the configuration file
-/// [here](https://release-plz.dev/docs/config).
+/// [Configuration reference for rolling-plz](https://github.com/rektide/rolling-plz/blob/main/website/docs/config.md).
 #[derive(Serialize, Deserialize, Default, PartialEq, Eq, Debug, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(extend("$id" = "https://raw.githubusercontent.com/rektide/rolling-plz/rolling/.schema/latest.json"))]

@@ -1,7 +1,6 @@
 [workspace]
 repo_url = "https://github.com/rektide/rolling-plz" # The local origin remote can point to upstream.
 release = false # Only release the rolling-plz fork crates below, not upstream helper crates
-release_always = false # Publish only after merging a release PR.
 git_release_enable = false # GitHub Releases are intentionally disabled
 dependencies_update = false # TODO: re-enable when `cargo update` works in this project
 

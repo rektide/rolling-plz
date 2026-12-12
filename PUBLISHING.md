@@ -1,30 +1,28 @@
 ---
 type: Guide
 title: Publishing rolling-plz
-description: Publish the initial release locally, then use GitHub Actions and crates.io Trusted Publishing.
+description: Verify and publish the fork crates locally with Cargo, then tag the published revision.
 resource: /PUBLISHING.md
 status: draft
 updated: { at: 2026-12-12, by: "model:openai/gpt-6.3-astra" }
 sources:
-  - { resource: "opencode://ses_d96628bcaffexfey55ChLEKnwO", title: "Documented initial uploads and optional GitHub release automation" }
-  - { resource: /.github/workflows/rolling-plz.yml, title: "Release PR and publishing jobs" }
-  - { resource: /website/docs/github/quickstart.md, title: "GitHub permissions and Trusted Publishing" }
+  - { resource: "opencode://ses_d96628bcaffexfey55ChLEKnwO", title: "Established local Cargo publication for the fork" }
   - { resource: /rolling-plz.toml, title: "Packages selected for release" }
   - { resource: /.github/workflows/docker.yml, title: "Image tags" }
 ---
 
 # Publishing rolling-plz
 
-Publish each new crate **locally with Cargo** before enabling Trusted Publishing.
-The CLI (`rolling-plz`) depends on the library (`rolling_plz_core`), so Cargo
-publishes the library first.
+Publish to crates.io **locally with Cargo**. The CLI (`rolling-plz`) depends on the
+library (`rolling_plz_core`), so Cargo publishes the library first. GitHub Actions
+handles CI and container images only.
 
 ## Prepare the release
 
 Work from a clean checkout of the integrated `main` revision you intend to publish.
 Review the [CLI](CHANGELOG.md) and [library](crates/release_plz_core/CHANGELOG.md)
-notes. Both crates start at `0.1.0`. The curated initial entries keep upstream
-history out of the first release PR.
+notes. Both crates start at `0.1.0`. For later releases, use `rolling-plz update`
+locally to prepare changes, review the diff and commit it before packaging.
 
 ## Verify and publish
 
@@ -64,24 +62,6 @@ or `rolling` tag is pushed to the fork (`rektide`, not upstream `origin`).
 It publishes the Linux amd64 and arm64 image at `ghcr.io/rektide/rolling-plz:rolling`
 (OCI vendor `superbfowle.at`).
 Set `CONTAINER_IMAGE` in repository variables to override the image path.
-
-## Subsequent releases via GitHub Actions
-
-1. In **Settings → Actions → General → Workflow permissions**, enable **Allow GitHub
-   Actions to create and approve pull requests**. This lets `GITHUB_TOKEN` open PRs.
-2. Create the `rolling-plz` GitHub Actions environment if it doesn't exist.
-3. Set up Trusted Publishing for both
-   [rolling_plz_core](https://crates.io/crates/rolling_plz_core/settings/new-trusted-publisher)
-   and [rolling-plz](https://crates.io/crates/rolling-plz/settings/new-trusted-publisher).
-   Use repository `rektide/rolling-plz`, workflow `rolling-plz.yml` and environment
-   `rolling-plz` for each.
-
-On a push to `main`, [the release workflow](.github/workflows/rolling-plz.yml)
-checks whether a release PR was merged (`release_always = false`). Only a merged
-release PR triggers publication. After a successful release the workflow advances
-`rolling` and builds the container directly, because tags pushed with `GITHUB_TOKEN`
-do not start another workflow. The last job prepares the next release PR against
-the latest published versions.
 
 ## Tracking upstream
 

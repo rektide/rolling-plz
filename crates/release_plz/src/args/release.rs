@@ -17,7 +17,7 @@ use super::{
 #[derive(clap::Parser, Debug)]
 pub struct Release {
     /// Path to the Cargo.toml of the project you want to release.
-    /// If not provided, release-plz will use the Cargo.toml of the current directory.
+    /// Defaults to Cargo.toml in the current directory.
     /// Both Cargo workspaces and single packages are supported.
     #[arg(long, alias = "project-manifest")]
     manifest_path: Option<PathBuf>,
@@ -40,12 +40,12 @@ pub struct Release {
     pub dry_run: bool,
 
     /// Don't verify the contents by building them.
-    /// When you pass this flag, `release-plz` adds the `--no-verify` flag to `cargo publish`.
+    /// Passes `--no-verify` to `cargo publish`.
     #[arg(long)]
     pub no_verify: bool,
 
     /// Allow dirty working directories to be packaged.
-    /// When you pass this flag, `release-plz` adds the `--allow-dirty` flag to `cargo publish`.
+    /// Passes `--allow-dirty` to `cargo publish`.
     #[arg(long)]
     pub allow_dirty: bool,
 
@@ -63,7 +63,7 @@ pub struct Release {
     #[arg(long, visible_alias = "backend", value_enum)]
     forge: Option<GitForgeKind>,
 
-    /// Path to the release-plz config file.
+    /// Path to the rolling-plz config file.
     #[command(flatten)]
     pub config: ConfigPath,
 

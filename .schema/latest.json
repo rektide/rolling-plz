@@ -2,7 +2,7 @@
   "$id": "https://raw.githubusercontent.com/rektide/rolling-plz/rolling/.schema/latest.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Config",
-  "description": "You can find the documentation of the configuration file\n[here](https://release-plz.dev/docs/config).",
+  "description": "[Configuration reference for rolling-plz](https://github.com/rektide/rolling-plz/blob/main/website/docs/config.md).",
   "type": "object",
   "properties": {
     "changelog": {
@@ -470,7 +470,7 @@
         },
         "rolling_version_group": {
           "title": "Rolling Version Group",
-          "description": "The name of a group of packages that share a sparse rolling version counter.\nWhen one or more packages in the group change, the shared version advances from\nthe highest current version in the group using the highest bump kind among the\nchanged packages. Changed packages and packages that depend (directly or\ntransitively) on them roll to that new version, while untouched non-dependent\npackages stay at their current version.",
+          "description": "Group name for packages that share one release sequence.\nThe largest required bump applies to the group's highest current version.\nChanged packages and their dependents in the group take the new version;\nother packages skip the release. Members must declare their own versions\nand cannot also use `version_group`.",
           "type": [
             "string",
             "null"
@@ -856,7 +856,7 @@
         },
         "rolling_version_group": {
           "title": "Rolling Version Group",
-          "description": "The name of a group of packages that share a sparse rolling version counter.\nWhen one or more packages in the group change, the shared version advances from\nthe highest current version in the group using the highest bump kind among the\nchanged packages. Changed packages and packages that depend (directly or\ntransitively) on them roll to that new version, while untouched non-dependent\npackages stay at their current version.",
+          "description": "Group name for packages that share one release sequence.\nThe largest required bump applies to the group's highest current version.\nChanged packages and their dependents in the group take the new version;\nother packages skip the release. Members must declare their own versions\nand cannot also use `version_group`.",
           "type": [
             "string",
             "null"

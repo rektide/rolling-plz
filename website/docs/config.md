@@ -4,24 +4,25 @@ toc_max_heading_level: 4
 
 # Configuration
 
-This section describes how you can customize the behavior of release-plz
-with the `release-plz.toml` file.
-
-This configuration file is optional — release-plz is designed to work out of the box,
-with decent defaults.
+`rolling-plz` is a fork of [release-plz](https://github.com/release-plz/release-plz).
+It accepts upstream configuration files and adds `rolling_version_group` for
+workspaces that [share a release sequence](https://github.com/rektide/rolling-plz#how-rolling-releases-work).
+Use `rolling-plz` in place of `release-plz` in the upstream examples below.
 
 :::tip
-If you are just trying out release-plz, you can skip this section and come back to it later.
-If you are using release-plz to release important projects, make sure to check the
-[`release_always`](#the-release_always-field) field.
+Configuration is optional. Before automating publication, check the
+[`release_always`](#the-release_always-field) setting.
 :::
 
-Release-plz looks for the configuration file in the directory where you run it,
-checking these paths in order and using the first one that exists:
+Pass `--config PATH` to select a file. Otherwise, `rolling-plz` uses the first
+file it finds in this order, relative to the directory where you run it:
 
-1. `release-plz.toml`
-2. `.release-plz.toml`
-3. `.config/release-plz.toml`
+1. `rolling-plz.toml`
+2. `.rolling-plz.toml`
+3. `.config/rolling-plz.toml`
+4. `release-plz.toml`
+5. `.release-plz.toml`
+6. `.config/release-plz.toml`
 
 ## Example
 
@@ -111,7 +112,7 @@ the following sections:
   - [`max_analyze_commits`](#the-max_analyze_commits-field) - Limit commit analysis for unpublished
     packages.
   - [`repo_url`](#the-repo_url-field) — Repository URL.
-  - [`rolling_version_group`](#the-rolling_version_group-field) — Sparse rolling version group.
+  - [`rolling_version_group`](#the-rolling_version_group-field) — Share a release sequence; publish only affected packages.
   - [`semver_check`](#the-semver_check-field) — Run [cargo-semver-checks].
   - [`semver_check_features`](#the-semver_check_features-field) — Feature sets to check with
     [cargo-semver-checks].
@@ -145,7 +146,7 @@ the following sections:
   - [`publish_all_features`](#the-publish_all_features-field-package-section)
     — Pass `--all-features` to `cargo publish`.
   - [`release`](#the-release-field-package-section) - Enable the processing of this package.
-  - [`rolling_version_group`](#the-rolling_version_group-field-package-section) — Sparse rolling version group.
+  - [`rolling_version_group`](#the-rolling_version_group-field-package-section) — Join a rolling group by name.
   - [`semver_check`](#the-semver_check-field-package-section) — Run [cargo-semver-checks].
   - [`semver_check_features`](#the-semver_check_features-field-package-section) — Feature sets
     to check with [cargo-semver-checks].
@@ -816,36 +817,40 @@ because release-plz defaults to the URL of the default git remote.
 
 #### The `rolling_version_group` field
 
-The name of a group of packages that share a sparse rolling version counter.
+Use a rolling group when related packages share a release sequence but can skip releases.
+Each package's version records the last group release it joined. With
+[`version_group`](#the-version_group-field), every member moves in lockstep instead.
 
-Unlike [`version_group`](#the-version_group-field) (which bumps all members in lockstep),
-a `rolling_version_group` advances a shared version counter anchored at the highest current
-version among releasable members of the group, while leaving untouched non-dependent packages
-at their existing version:
-
-- When one or more packages in the group need a version bump (via commits or
-  [cargo-semver-checks]), the rolling version advances from the highest current version in
-  the group using the highest bump kind among the changed packages.
-- Changed packages and packages that depend (directly or transitively) on a package that
-  rolled also roll to that same new global version, updating their dependency requirements
-  accordingly.
-- Packages that neither changed nor depend on a package that rolled stay at their current
-  version and are not published.
-- When a previously untouched package later changes (or depends on one that changes), it
-  rolls forward from the group's highest current version rather than its own older version.
+To put all releasable packages in one rolling group:
 
 ```toml
 [workspace]
-rolling_version_group = "my-workspace"
+rolling_version_group = "editor"
 ```
 
-:::note
-Packages in a `rolling_version_group` must declare an explicit `version` in their
-`Cargo.toml` (not `version.workspace = true`), so untouched packages can remain at their
-previous versions. `rolling_version_group` and `version_group` are mutually exclusive.
-:::
+**How the next version is chosen.** Start with the highest current version among
+releasable members. Apply the largest bump required by the changes once, using
+the configured commit rules and [cargo-semver-checks]. For example, if the group
+has reached `1.5.0`, a patch to a member still at `1.4.0` takes it to `1.5.1`.
+If another member also needs a minor bump, both take `1.6.0` instead.
 
-This field can be overridden in the [`[package]`](#the-package-section) section.
+**Which packages participate.** Start with the members that need a release. Follow
+local dependencies to include their direct and transitive dependents in the group.
+Normal and build dependencies count even if their existing requirements already
+allow the new version. A dev-dependency counts only if its requirement must change.
+The update also handles requirements inherited from `[workspace.dependencies]`.
+Unrelated members keep their versions and skip publication.
+
+If the only change is a required update to a local dependency outside the group,
+use a patch bump when the group's highest version is already published, or reuse
+that version if it's still pending. The outside package follows its own versioning policy.
+
+**Manifest requirements.** Each releasable member must declare its own `version`
+in `Cargo.toml` so it can skip releases. Do not use `version.workspace = true`.
+A package cannot belong to both kinds of group, and the same name cannot be used
+for both `version_group` and `rolling_version_group`.
+
+To group only some packages, use the [package setting](#the-rolling_version_group-field-package-section).
 
 #### The `semver_check` field
 
@@ -1037,7 +1042,19 @@ Overrides the [`workspace.release`](#the-release-field) field.
 
 #### The `rolling_version_group` field (`package` section)
 
-Overrides the [`workspace.rolling_version_group`](#the-rolling_version_group-field) field.
+Sets or overrides [`workspace.rolling_version_group`](#the-rolling_version_group-field)
+for one package. Each distinct name starts a separate release sequence.
+For example, to group `parser` and `cli` while other packages keep their own versions:
+
+```toml
+[[package]]
+name = "parser"
+rolling_version_group = "editor"
+
+[[package]]
+name = "cli"
+rolling_version_group = "editor"
+```
 
 #### The `semver_check` field (`package` section)
 

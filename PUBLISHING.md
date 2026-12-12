@@ -1,59 +1,71 @@
-# Publishing `rolling-plz`
+---
+type: Guide
+title: Publishing rolling-plz
+description: Verify and publish the fork crates locally with Cargo, then tag the published revision.
+resource: /PUBLISHING.md
+status: draft
+updated: { at: 2026-12-12, by: "model:openai/gpt-6.3-astra" }
+sources:
+  - { resource: "opencode://ses_d96628bcaffexfey55ChLEKnwO", title: "Established local Cargo publication for the fork" }
+  - { resource: /rolling-plz.toml, title: "Packages selected for release" }
+  - { resource: /.github/workflows/docker.yml, title: "Image tags" }
+---
 
-`rolling-plz` publishes two fork crates to crates.io (`rolling_plz_core` and `rolling-plz`, starting at `0.1.0`) and multi-arch container images to GHCR (`ghcr.io/rektide/rolling-plz:rolling`, OCI owner/vendor `superbfowle.at`). GitHub Releases are intentionally disabled.
+# Publishing rolling-plz
 
-When tracking upstream `main@origin`, keep fork features isolated on their own branches off `main@origin`, re-integrate them onto `main`, and generally follow upstream major/minor/patch bumps locally on our `0.1.0` version line.
+Publish to crates.io **locally with Cargo**. The CLI (`rolling-plz`) depends on the
+library (`rolling_plz_core`), so Cargo publishes the library first. GitHub Actions
+handles CI and container images only.
 
-The unmodified workspace helper crates (`cargo_utils`, `git_cmd`, `next_version`, `test_logs`, `fake_package`) are **not** republished; `rolling_plz_core` and `rolling-plz` depend on their published upstream versions on crates.io, and `rolling-plz.toml` sets `release = false` at the workspace level.
+## Prepare the release
 
-## 1. Repository setup (one-time)
+Work from a clean checkout of the integrated `main` revision you intend to publish.
+Review the [CLI](CHANGELOG.md) and [library](crates/release_plz_core/CHANGELOG.md)
+notes. Both crates start at `0.1.0`. For later releases, use `rolling-plz update`
+locally to prepare changes, review the diff and commit it before packaging.
 
-1. Ensure the GitHub repository exists at `rektide/rolling-plz` and update the local `fork` remote if needed:
-   ```bash
-   jj git remote set-url fork git@github.com:rektide/rolling-plz.git
-   ```
-2. (Optional) To publish container images under a different registry/owner path than `ghcr.io/<github.repository_owner>/rolling-plz`, set the repository variable `CONTAINER_IMAGE` (for example, `ghcr.io/<org>/rolling-plz`).
-3. Create the `rolling-plz` GitHub Actions environment in repository settings (used by `.github/workflows/rolling-plz.yml`).
+## Verify and publish
 
-## 2. Initial crates.io publish (manual, in order)
+Use explicit package names. Cargo doesn't read [rolling-plz.toml](rolling-plz.toml),
+so `--workspace` would include upstream helpers. For a CLI-only release, omit
+`-p rolling_plz_core` from both commands.
 
-The first publish of a new crate name on crates.io must be done manually before configuring Trusted Publishing.
+Build both archives together so Cargo can verify the CLI against the unpublished library:
 
-1. Verify packaging end-to-end locally (both crates together, using Cargo's multi-package verification):
-   ```bash
-   cargo package -p rolling_plz_core -p rolling-plz --locked
-   ```
-2. Publish `rolling_plz_core` first (or publish both in order with Cargo workspace publish):
-   ```bash
-   cargo publish -p rolling_plz_core -p rolling-plz --locked
-   ```
-   *(Or publish individually: `cargo publish -p rolling_plz_core --locked`, wait for sparse index propagation, then `cargo publish -p rolling-plz --locked`.)*
-
-## 3. Enable crates.io Trusted Publishing (one-time, after initial publish)
-
-Configure GitHub Actions Trusted Publishing on crates.io for **both** crates:
-
-- `https://crates.io/crates/rolling_plz_core/settings/new-trusted-publisher`
-- `https://crates.io/crates/rolling-plz/settings/new-trusted-publisher`
-
-Use these settings for each:
-- **Repository owner:** `rektide`
-- **Repository name:** `rolling-plz`
-- **Workflow filename:** `rolling-plz.yml`
-- **Environment name:** `rolling-plz`
-
-## 4. Push bookmarks and floating `rolling` tag
-
-```bash
-# Push integrated main, feature branches, and achievement bookmarks
-jj git push --remote fork --bookmark main --bookmark rolling-version-group --bookmark rolling-version-group-20261209 --bookmark rolling-plz-brand --bookmark rolling-plz-brand-20261210
-
-# Push the floating rolling tag (also triggers .github/workflows/docker.yml to publish GHCR :rolling)
-git push --force fork refs/tags/rolling
+```sh
+cargo publish --dry-run --locked -p rolling_plz_core -p rolling-plz
 ```
 
-## 5. Ongoing releases
+The dry run checks packaging and compilation. Authenticate locally with `cargo login`
+if needed. The first upload of each new name requires `publish-new` permission;
+subsequent versions need `publish-update`. Publish the same revision:
 
-On pushes to `main` in `rektide/rolling-plz`, `.github/workflows/rolling-plz.yml`:
-1. Opens/updates a release PR via `rolling-plz release-pr`.
-2. When merged, publishes `rolling_plz_core` and `rolling-plz` to crates.io via Trusted Publishing, creates version tags, force-moves the floating `rolling` git tag, and builds/pushes the multi-platform GHCR `:rolling` container image.
+```sh
+cargo publish --locked -p rolling_plz_core -p rolling-plz
+```
+
+Cargo publishes in dependency order. If only the library succeeds, wait for
+`rolling_plz_core` to appear in the index and retry just `cargo publish --locked -p rolling-plz`.
+
+## Tag the published revision
+
+Cargo doesn't create Git tags. After the uploads succeed, tag each published crate
+and advance `rolling`. For example, with `main` still at the `0.1.0` revision:
+
+```sh
+jj tag set -r main rolling_plz_core-v0.1.0 rolling-plz-v0.1.0
+jj tag set -r main --allow-move rolling
+```
+
+The separate [container workflow](.github/workflows/docker.yml) runs when the CLI
+or `rolling` tag is pushed to the fork (`rektide`, not upstream `origin`).
+It publishes the Linux amd64 and arm64 image at `ghcr.io/rektide/rolling-plz:rolling`
+(OCI vendor `superbfowle.at`).
+Set `CONTAINER_IMAGE` in repository variables to override the image path.
+
+## Tracking upstream
+
+Maintain fork features on isolated branches based on `main@origin`, then merge
+them into `main`. Record milestones with `<feature>-<YYYYMMDD>` bookmarks.
+When tracking upstream releases, follow the size of the upstream SemVer bump on
+the fork's own version line.

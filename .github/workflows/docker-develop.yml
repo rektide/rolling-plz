@@ -14,10 +14,10 @@ concurrency:
 jobs:
   build-and-push:
     name: Build and Push dev Container Image
-    uses: ./.github/workflows/docker-build.yml
+    uses: $/.github/workflows/docker-build.yml
     permissions:
       contents: read
-      packages: write
+      packages: write # Publish development images to GHCR.
     with:
       tags: |
         type=ref,event=branch

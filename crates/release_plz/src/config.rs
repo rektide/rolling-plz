@@ -12,8 +12,7 @@ use url::Url;
 
 use crate::changelog_config::ChangelogCfg;
 
-/// You can find the documentation of the configuration file
-/// [here](https://release-plz.dev/docs/config).
+/// [Configuration reference for rolling-plz](https://github.com/rektide/rolling-plz/blob/main/website/docs/config.md).
 #[derive(Serialize, Deserialize, Default, PartialEq, Eq, Debug, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(extend("$id" = "https://raw.githubusercontent.com/rektide/rolling-plz/rolling/.schema/latest.json"))]
@@ -524,12 +523,11 @@ pub struct PackageConfig {
     /// Useful when using non-conventional commit prefixes.
     pub custom_major_increment_regex: Option<String>,
     /// # Rolling Version Group
-    /// The name of a group of packages that share a sparse rolling version counter.
-    /// When one or more packages in the group change, the shared version advances from
-    /// the highest current version in the group using the highest bump kind among the
-    /// changed packages. Changed packages and packages that depend (directly or
-    /// transitively) on them roll to that new version, while untouched non-dependent
-    /// packages stay at their current version.
+    /// Group name for packages that share one release sequence.
+    /// The largest required bump applies to the group's highest current version.
+    /// Changed packages and their dependents in the group take the new version;
+    /// other packages skip the release. Members must declare their own versions
+    /// and cannot also use `version_group`.
     #[schemars(length(min = 1))]
     pub rolling_version_group: Option<String>,
 }

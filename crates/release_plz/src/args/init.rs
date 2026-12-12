@@ -5,7 +5,7 @@ use super::manifest_command::ManifestCommand;
 #[derive(clap::Parser, Debug)]
 pub struct Init {
     /// Path to the Cargo.toml of the project you want to update.
-    /// If not provided, release-plz will use the Cargo.toml of the current directory.
+    /// Defaults to Cargo.toml in the current directory.
     /// Both Cargo workspaces and single packages are supported.
     #[arg(long)]
     manifest_path: Option<PathBuf>,

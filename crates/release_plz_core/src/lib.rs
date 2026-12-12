@@ -1,3 +1,5 @@
+#![doc = include_str!("../README.md")]
+
 mod cargo;
 mod cargo_vcs_info;
 mod changelog;

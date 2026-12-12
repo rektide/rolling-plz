@@ -31,8 +31,10 @@ const HELP_STYLES: Styles = Styles::styled()
     .placeholder(SECONDARY_COLOR.on_default())
     .literal(SECONDARY_COLOR.on_default());
 
-/// Rolling-plz manages versioning, changelogs, and releases for Rust projects,
-/// including sparse rolling version groups.
+/// Automate Rust workspace releases with rolling-plz, a fork of release-plz.
+///
+/// Set `rolling_version_group` in rolling-plz.toml to share one version sequence.
+/// Only changed crates and their dependents in the group take the new version.
 ///
 /// See <https://github.com/rektide/rolling-plz> for more information.
 #[derive(clap::Parser, Debug)]
@@ -72,21 +74,15 @@ impl CliArgs {
 
 #[derive(clap::Subcommand, Debug)]
 pub enum Command {
-    /// Update packages version and changelogs based on commit messages.
+    /// Update package versions, dependency requirements and changelogs locally.
     Update(Update),
-    /// Create a Pull Request representing the next release.
+    /// Open or update a pull request for the next release.
     ///
-    /// The Pull request updates the package version and generates a changelog entry for the new
-    /// version based on the commit messages.
-    /// If there is a previously opened Release PR, release-plz will update it
-    /// instead of opening a new one.
+    /// The pull request contains version changes and changelog entries based on commit messages.
     ReleasePr(ReleasePr),
-    /// Release the package to the cargo registry and git forge.
+    /// Publish prepared versions to a Cargo registry and tag them in Git.
     ///
-    /// For each package not published to the cargo registry yet, create and push upstream a tag in the
-    /// format of `<package>-v<version>`, and then publish the package to the cargo registry.
-    ///
-    /// You can run this command in the CI on every commit in the main branch.
+    /// You can run this command in CI on every commit to the main branch.
     Release(Release),
     /// Generate command autocompletions for various shells.
     GenerateCompletions(GenerateCompletions),
@@ -105,7 +101,7 @@ pub enum Command {
     /// Specify a version with the syntax `<package_name>@<version>`.
     /// E.g. `rolling-plz set-version my-crate@1.2.3`.
     ///
-    /// Seperate versions with a space to set multiple versions.
+    /// Separate versions with a space to set multiple versions.
     /// E.g. `rolling-plz set-version my-crate1@0.1.2 my-crate2@0.2.0`.
     ///
     /// For single package projects, you can omit `<package_name>@`.

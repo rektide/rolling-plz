@@ -1,92 +1,115 @@
 # rolling-plz
 
-[![Crates.io](https://img.shields.io/crates/v/rolling-plz.svg)](https://crates.io/crates/rolling-plz)
-[![CI](https://github.com/rektide/rolling-plz/workflows/CI/badge.svg)](https://github.com/rektide/rolling-plz/actions)
+**A fork of [release-plz](https://github.com/release-plz/release-plz) for Rust workspaces
+that ship as one project.**
 
-`rolling-plz` is a fork of [release-plz](https://github.com/release-plz/release-plz) that adds support for **sparse rolling version groups** (`rolling_version_group`) and installs cleanly alongside upstream `release-plz`.
+A rolling group shares **one sequence of release numbers**. Each release publishes only
+the crates that changed and the crates in the group that depend on them. A crate's
+version tells you the last release it took part in.
 
-Like upstream `release-plz`, `rolling-plz` automates Rust releases:
+## How rolling releases work
 
-- CHANGELOG generation (with [git-cliff](https://git-cliff.org)).
-- Publishing to a cargo registry (`crates.io` by default).
-- Version bumps in `Cargo.toml` based on [Conventional Commits](https://www.conventionalcommits.org/) and [cargo-semver-checks](https://github.com/obi1kenobi/cargo-semver-checks).
-- Release Pull Requests that stay up-to-date as commits land.
+Suppose `cli` depends on `engine`, which depends on `parser`. A fourth crate, `themes`,
+is independent. All four belong to the same rolling group. Each commit below touches
+only the named crate. **Bold** versions are new publications.
 
-## What `rolling-plz` adds
+| Change | `parser` | `engine` | `cli` | `themes` |
+| --- | --- | --- | --- | --- |
+| Starting versions | 1.4.0 | 1.4.0 | 1.4.0 | 1.4.0 |
+| `feat(parser): parse tables` | **1.5.0** | **1.5.0** | **1.5.0** | 1.4.0 |
+| `fix(themes): improve contrast` | 1.5.0 | 1.5.0 | 1.5.0 | **1.5.1** |
 
-### Sparse `rolling_version_group`
+`themes` skips `1.5.0`. Its patch goes straight to **`1.5.1`** because the group
+has already reached `1.5.0`. With independent versioning, that patch would be `1.4.1`.
+With lockstep versioning, all four crates would publish on both releases.
 
-Configure `rolling_version_group = "<group>"` in `[workspace]` or `[[package]]` (in `rolling-plz.toml` or `release-plz.toml`):
+`rolling-plz` starts from the highest current version among releasable group members
+and applies the largest required SemVer bump once. If one crate needs a minor bump and
+another needs a patch, both get the same minor release. The update follows direct and
+transitive dependents and updates dependency requirements, including `[workspace.dependencies]`.
 
-- Anchors each rolling group's shared version counter at the highest current version among its releasable members.
-- Advances the shared counter using the highest bump kind among changed members (or a patch bump for external dependency updates).
-- Rolls changed members and their direct or transitive dependents in the same rolling group to the new shared version, updating dependency requirements (including `[workspace.dependencies]`).
-- Leaves untouched non-dependent members at their existing version.
+## Get started
 
-See [website/docs/config.md](website/docs/config.md) for full configuration details.
+Install the CLI from the floating `rolling` Git tag. The `rolling-plz` binary can
+coexist with `release-plz`.
 
-## Distribution
-
-`rolling-plz` is distributed via **crates.io**, **GHCR container images**, and the floating **`rolling`** git tag. GitHub Releases are intentionally not used.
-
-### Crates.io
-
-```bash
-cargo install --locked rolling-plz
-```
-
-### Floating `rolling` git tag
-
-```bash
+```sh
 cargo install --locked --git https://github.com/rektide/rolling-plz --tag rolling rolling-plz
 ```
 
-### Container image (GHCR)
+To opt in for the whole workspace, create `rolling-plz.toml` beside the root `Cargo.toml`:
 
-Multi-platform container images (`linux/amd64`, `linux/arm64`) are published to GHCR with OCI owner/vendor `superbfowle.at`:
+```toml
+[workspace]
+rolling_version_group = "editor"
+```
 
-```bash
-docker pull ghcr.io/rektide/rolling-plz:rolling
+Give each member its own version (e.g. `version = "1.4.0"`) in `Cargo.toml`.
+The manifests store the last release of each crate, so `version.workspace = true`
+would prevent a crate from skipping a release. To group only some crates, set
+`rolling_version_group` on their `[[package]]` entries instead. Use a different
+name for each independent release sequence.
+
+Commit your configuration, then run these commands from a clean Git checkout:
+
+```sh
+rolling-plz update
+git diff
+```
+
+`update` edits manifests, the lockfile and changelogs locally. Review and commit the
+diff, then publish the affected crates with Cargo. For example, after the second
+change above:
+
+```sh
+cargo publish --dry-run --locked -p themes
+cargo publish --locked -p themes
+```
+
+For projects that automate releases, `rolling-plz release-pr` opens or updates a
+release pull request and `rolling-plz release` publishes the prepared versions.
+
+## Coming from release-plz
+
+The rolling policy is opt-in. Existing `release-plz.toml` files still work.
+`rolling-plz` looks for `rolling-plz.toml`, `.rolling-plz.toml` and `.config/rolling-plz.toml`
+first, then the corresponding `release-plz` names. Use `--config PATH` to select a file.
+
+- Use `rolling_version_group` for a shared sequence with selective publishing, or
+  `version_group` for lockstep releases. A crate cannot use both.
+- See the [rolling group configuration](https://github.com/rektide/rolling-plz/blob/main/website/docs/config.md#the-rolling_version_group-field)
+  for dependency rules and examples.
+- The [upstream documentation](https://release-plz.dev/) covers shared features such as
+  Conventional Commits, `cargo-semver-checks` and changelog templates. Use the `rolling-plz`
+  binary for rolling groups.
+- For verbose logs, set `ROLLING_PLZ_LOG=debug`. The CLI also accepts `RELEASE_PLZ_LOG`
+  and `RUST_LOG`, in that order.
+
+## Other ways to use rolling-plz
+
+For a published version from crates.io:
+
+```sh
+cargo install --locked rolling-plz
+```
+
+For Linux on amd64 or arm64, run the `rolling` container in your workspace:
+
+```sh
 docker run --rm -v "$PWD:/app" -w /app ghcr.io/rektide/rolling-plz:rolling update
 ```
 
-## Configuration
+To plan releases from Rust, use [rolling_plz_core](https://github.com/rektide/rolling-plz/tree/main/crates/release_plz_core).
+Maintainers can find the release procedure in the [publishing guide](https://github.com/rektide/rolling-plz/blob/main/PUBLISHING.md).
 
-`rolling-plz` checks configuration files in this order when `--config` is not passed:
+## Credits and license
 
-1. `rolling-plz.toml`
-2. `.rolling-plz.toml`
-3. `.config/rolling-plz.toml`
-4. `release-plz.toml`
-5. `.release-plz.toml`
-6. `.config/release-plz.toml`
+`rolling-plz` builds on [release-plz](https://github.com/release-plz/release-plz)
+by Marco Ieni and contributors.
 
-Log filtering checks `ROLLING_PLZ_LOG`, then `RELEASE_PLZ_LOG`, then `RUST_LOG`.
+Licensed under either the [Apache License, Version 2.0](https://github.com/rektide/rolling-plz/blob/main/LICENSE-APACHE)
+or the [MIT license](https://github.com/rektide/rolling-plz/blob/main/LICENSE-MIT) at your option.
 
-## Fork workflow & conventions
-
-- **Isolated feature branches:** Each fork feature lives on its own branch based directly on upstream `main@origin` (rather than stacked linearly) and is re-integrated onto `main` via merge commits as work progresses.
-- **Versioning:** `rolling-plz` and `rolling_plz_core` start at `0.1.0` and generally follow upstream's major/minor/patch bumps locally when tracking upstream `main`.
-- **Floating tag:** `rolling` tracks the latest rolling-plz release (both git tag and container image tag).
-- **Achievement bookmarks (jj):** Named `<feature>-<subfeature?>-<YYYYMMDD>` (for example, `rolling-version-group-20261209`, `rolling-plz-brand-20261210`).
-- **Publishing:** See [PUBLISHING.md](PUBLISHING.md) for the crates.io and container release procedure.
-
-## Credits & Upstream
-
-`rolling-plz` is a fork of [release-plz](https://github.com/release-plz/release-plz) by Marco Ieni and contributors.
-See the upstream [release-plz documentation](https://release-plz.dev/) for general usage, CLI reference, and GitHub Actions guides.
-
-<br>
-
-<sup>
-Licensed under either of <a href="LICENSE-APACHE">Apache License, Version 2.0</a>
-or <a href="LICENSE-MIT">MIT license</a> at your option.
-</sup>
-
-<br>
-
-<sub>
 Unless you explicitly state otherwise, any contribution intentionally submitted
 for inclusion in the work by you, as defined in the Apache-2.0 license, shall be
 dual licensed as above, without any additional terms or conditions.
-</sub>

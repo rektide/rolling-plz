@@ -43,12 +43,14 @@ pub struct UpdateConfig {
     /// features. A set enables only its features. `default` enables the default features,
     /// if any.
     pub semver_check_features: Option<Vec<Vec<String>>>,
-    /// Name of a sparse rolling version group.
-    /// Packages in the same rolling version group share a global version counter anchored
-    /// at the highest current version in the group. When any member changes, the counter
-    /// advances using the highest bump kind among changed members; changed members and
-    /// their direct or transitive dependents roll to that version, while untouched
-    /// non-dependent members stay at their current version.
+    /// A group of packages sharing one release sequence.
+    ///
+    /// Apply the largest required bump to the highest current version among releasable
+    /// members. Changed packages and their direct and transitive dependents in the group
+    /// take that version. Other members keep their last release version.
+    ///
+    /// Members must declare their own versions and cannot also use
+    /// [`PackageUpdateConfig::version_group`].
     pub rolling_version_group: Option<String>,
 }
 
@@ -165,6 +167,7 @@ impl UpdateConfig {
         Self { publish, ..self }
     }
 
+    /// Join a [rolling version group](Self::rolling_version_group) by name.
     pub fn with_rolling_version_group(self, rolling_version_group: impl Into<String>) -> Self {
         Self {
             rolling_version_group: Some(rolling_version_group.into()),

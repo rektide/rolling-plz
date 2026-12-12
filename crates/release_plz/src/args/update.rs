@@ -20,12 +20,12 @@ use super::{
 };
 
 /// Update your project locally, without opening a PR.
-/// If `repo_url` contains a GitHub URL, release-plz uses it to add a release
+/// If `repo_url` contains a GitHub URL, rolling-plz uses it to add a release
 /// link in the changelog.
 #[derive(clap::Parser, Debug)]
 pub struct Update {
     /// Path to the Cargo.toml of the project you want to update.
-    /// If not provided, release-plz will use the Cargo.toml of the current directory.
+    /// Defaults to Cargo.toml in the current directory.
     /// Both Cargo workspaces and single packages are supported.
     #[arg(long, alias = "project-manifest")]
     manifest_path: Option<PathBuf>,
@@ -98,7 +98,7 @@ pub struct Update {
     #[arg(long, value_parser = NonEmptyStringValueParser::new())]
     repo_url: Option<String>,
 
-    /// Path to the release-plz config file.
+    /// Path to the rolling-plz config file.
     #[command(flatten)]
     pub config: ConfigPath,
 
@@ -107,7 +107,7 @@ pub struct Update {
     pub git_token: Option<String>,
 
     /// Kind of git host where your project is hosted.
-    /// If not specified, release-plz infers it from the repository host. Specify it explicitly for
+    /// If not specified, rolling-plz infers it from the repository host. Specify it explicitly for
     /// GitHub Enterprise Server, whose host can't be auto-detected.
     #[arg(long, visible_alias = "backend", value_enum)]
     forge: Option<GitForgeKind>,

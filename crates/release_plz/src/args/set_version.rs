@@ -16,12 +16,12 @@ pub struct SetVersion {
     /// Omit `<package_name>@` to set the workspace version or a single package's version.
     pub versions: Vec<String>,
     /// Path to the Cargo.toml of the project you want to update.
-    /// If not provided, release-plz will use the Cargo.toml of the current directory.
+    /// Defaults to Cargo.toml in the current directory.
     /// Both Cargo workspaces and single packages are supported.
     #[arg(long)]
     manifest_path: Option<PathBuf>,
 
-    /// Path to the release-plz config file.
+    /// Path to the rolling-plz config file.
     #[command(flatten)]
     pub config: ConfigPath,
 }
@@ -43,7 +43,9 @@ impl SetVersion {
             .versions
             .iter()
             .map(|v| {
-                let error = Err(anyhow::anyhow!("version {v} is invalid. Format need to be `<package_name>@<version>`. E.g. `release-plz set-version serde@1.2.3`"));
+                let error = Err(anyhow::anyhow!(
+                    "invalid version `{v}`: expected `<package_name>@<version>`, e.g. `rolling-plz set-version serde@1.2.3`"
+                ));
                 let d: Vec<_> = v.split('@').collect();
                 #[expect(clippy::get_first)]
                 let Some(package) = d.get(0) else {return error;};

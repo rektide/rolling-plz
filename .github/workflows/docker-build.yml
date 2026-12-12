@@ -22,7 +22,7 @@ jobs:
     name: Build ${{ matrix.platform }}
     permissions:
       contents: read
-      packages: write
+      packages: write # Push each platform's image to GHCR by digest.
     strategy:
       matrix:
         include:
@@ -96,7 +96,7 @@ jobs:
     needs: build
     permissions:
       contents: read
-      packages: write
+      packages: write # Publish the multi-platform manifest and tags to GHCR.
     runs-on: ubuntu-26.04
     steps:
       - name: Download digests

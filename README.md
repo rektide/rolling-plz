@@ -57,9 +57,17 @@ rolling-plz update
 git diff
 ```
 
-`update` edits manifests, the lockfile and changelogs locally. Review the diff before
-publishing. For automation, `rolling-plz release-pr` opens or updates a release pull
-request and `rolling-plz release` publishes the prepared versions.
+`update` edits manifests, the lockfile and changelogs locally. Review and commit the
+diff, then publish the affected crates with Cargo. For example, after the second
+change above:
+
+```sh
+cargo publish --dry-run --locked -p themes
+cargo publish --locked -p themes
+```
+
+For projects that automate releases, `rolling-plz release-pr` opens or updates a
+release pull request and `rolling-plz release` publishes the prepared versions.
 
 ## Coming from release-plz
 

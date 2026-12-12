@@ -18,10 +18,10 @@ assignees: ''
 <!--
 Make sure you are able to reproduce the bug in the main branch, too.
 Please try to reproduce the bug in a small example repository.
-Even better, you can write an integration test in `crates/release-plz/tests` and check if it fails.
+Even better, you can write an integration test in `crates/release_plz/tests` and check if it fails.
 
-Also, sometimes you don't need to run release-plz in CI to reproduce a bug
-because certain bugs can be reproduced locally running `release-plz update`.
+Try `rolling-plz update` locally. For rolling groups, include the configuration,
+starting versions and dependencies between the affected crates.
 -->
 
 Steps to reproduce the behavior:
@@ -44,7 +44,7 @@ Steps to reproduce the behavior:
 <!-- Please fill the following information. -->
 
 - OS: [e.g. Ubuntu 20.04]
-- release-plz version: [e.g. 0.1.0]
+- `rolling-plz --version`:
 
 ## Additional context
 

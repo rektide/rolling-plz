@@ -50,9 +50,11 @@
         "git_release_latest": null,
         "git_release_name": null,
         "git_release_type": null,
+        "git_remote": null,
         "git_tag_enable": null,
         "git_tag_name": null,
         "max_analyze_commits": 1000,
+        "pr_base_branch": null,
         "pr_body": null,
         "pr_branch_prefix": null,
         "pr_draft": false,
@@ -695,6 +697,14 @@
             }
           ]
         },
+        "git_remote": {
+          "title": "Git Remote",
+          "description": "Git remote name used when discovering the repository URL, pushing signed tags,\nor opening/updating release PRs (defaults to the tracking remote or `origin`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "git_tag_enable": {
           "title": "Git Tag Enable",
           "description": "Publish the git tag for the new package version.\nEnabled by default.",
@@ -720,6 +730,14 @@
           "format": "uint32",
           "default": 1000,
           "minimum": 0
+        },
+        "pr_base_branch": {
+          "title": "PR Base Branch",
+          "description": "Target base branch for release PRs. Useful when `HEAD` is detached or in Jujutsu (`jj`)\nworkspaces where multiple bookmarks point to the analyzed revision.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "pr_body": {
           "title": "PR Body",

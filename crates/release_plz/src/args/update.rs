@@ -98,6 +98,11 @@ pub struct Update {
     #[arg(long, value_parser = NonEmptyStringValueParser::new())]
     repo_url: Option<String>,
 
+    /// Git remote name to use when discovering the repository URL or pushing/fetching.
+    /// Defaults to the tracking remote (or jj bookmark remote), falling back to `origin`.
+    #[arg(long, value_parser = NonEmptyStringValueParser::new())]
+    git_remote: Option<String>,
+
     /// Path to the release-plz config file.
     #[command(flatten)]
     pub config: ConfigPath,
@@ -120,6 +125,10 @@ pub struct Update {
 impl RepoCommand for Update {
     fn repo_url(&self) -> Option<&str> {
         self.repo_url.as_deref()
+    }
+
+    fn git_remote(&self) -> Option<&str> {
+        self.git_remote.as_deref()
     }
 }
 
@@ -176,6 +185,9 @@ impl Update {
             .with_dependencies_update(self.dependencies_update(config))
             .with_max_analyze_commits(self.max_analyze_commits(config))
             .with_allow_dirty(self.allow_dirty(config));
+        if let Some(git_remote) = self.user_git_remote(config) {
+            update = update.with_git_remote(git_remote);
+        }
         match self.get_repo_url(config) {
             Ok(repo_url) => {
                 update = update.with_repo_url(repo_url);
@@ -274,14 +286,8 @@ impl Update {
 /// This function validates that the Cargo.lock file is not both ignored and committed,
 /// since this causes issues.
 fn check_if_cargo_lock_is_ignored_and_committed(local_manifest: &Utf8Path) -> anyhow::Result<()> {
-    let repo_path = release_plz_core::root_repo_path(local_manifest)?;
-    let cargo_lock_path = local_manifest.with_file_name("Cargo.lock");
-
-    let is_cargo_lock_ignored = git_cmd::is_file_ignored(&repo_path, &cargo_lock_path);
-    let is_cargo_lock_committed = git_cmd::is_file_committed(&repo_path, &cargo_lock_path);
-
     anyhow::ensure!(
-        !(is_cargo_lock_ignored && is_cargo_lock_committed),
+        !release_plz_core::jj::is_cargo_lock_ignored_and_committed(local_manifest)?,
         "Cargo.lock is present in your .gitignore and is also committed. Remove it from your repository or from your `.gitignore` file."
     );
     Ok(())
@@ -305,6 +311,7 @@ mod tests {
             changelog_config: None,
             allow_dirty: false,
             repo_url: None,
+            git_remote: None,
             config: ConfigPath::default(),
             forge: None,
             git_token: None,

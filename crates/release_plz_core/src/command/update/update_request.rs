@@ -42,6 +42,9 @@ pub struct UpdateRequest {
     /// Repository Url. If present, the new changelog entry contains a link to the diff between the old and new version.
     /// Format: `https://{repo_host}/{repo_owner}/{repo_name}/compare/{old_tag}...{new_tag}`.
     repo_url: Option<RepoUrl>,
+    /// Git remote name to use when discovering remote URLs or pushing/fetching.
+    /// Defaults to the tracking remote (or jj bookmark remote), falling back to `origin`.
+    git_remote: Option<String>,
     /// Package-specific configurations.
     packages_config: PackagesConfig,
     /// Release Commits
@@ -67,6 +70,7 @@ impl UpdateRequest {
             dependencies_update: false,
             allow_dirty: false,
             repo_url: None,
+            git_remote: None,
             packages_config: PackagesConfig::default(),
             release_commits: None,
             git: None,
@@ -194,6 +198,18 @@ impl UpdateRequest {
             repo_url: Some(repo_url),
             ..self
         }
+    }
+
+    pub fn with_git_remote(self, git_remote: impl Into<String>) -> Self {
+        Self {
+            git_remote: Some(git_remote.into()),
+            ..self
+        }
+    }
+
+    #[must_use]
+    pub fn git_remote(&self) -> Option<&str> {
+        self.git_remote.as_deref()
     }
 
     pub fn with_release_commits(self, release_commits: &str) -> anyhow::Result<Self> {

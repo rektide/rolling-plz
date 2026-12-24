@@ -253,9 +253,9 @@ fn list_packaged_files(package: &Utf8Path) -> anyhow::Result<Vec<Utf8PathBuf>> {
             let path = Utf8PathBuf::from_path_buf(entry.path()).map_err(|path| {
                 anyhow::anyhow!("non-utf8 path in package: \"{}\"", path.display())
             })?;
-            // Git metadata isn't part of the package, including nested repositories
-            // and worktrees whose `.git` entry is a file.
-            if path.file_name() == Some(".git") {
+            // Git and Jujutsu metadata aren't part of the package, including
+            // nested repositories and worktrees whose `.git` entry is a file.
+            if matches!(path.file_name(), Some(".git" | ".jj")) {
                 continue;
             }
             let file_type = entry

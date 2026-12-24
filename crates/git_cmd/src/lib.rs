@@ -526,6 +526,24 @@ impl Repo {
         &self.original_remote
     }
 
+    /// Override the remote name used by git operations (push, fetch, remote URL).
+    #[must_use]
+    pub fn with_remote(mut self, remote: impl Into<String>) -> Self {
+        self.original_remote = remote.into();
+        self
+    }
+
+    /// Verify that the configured remote exists in git config.
+    pub fn ensure_remote_exists(&self) -> anyhow::Result<()> {
+        self.original_remote_url().with_context(|| {
+            format!(
+                "git remote `{}` not found in repository `{}`",
+                self.original_remote, self.directory
+            )
+        })?;
+        Ok(())
+    }
+
     /// Url of the remote when the [`Repo`] was created.
     pub fn original_remote_url(&self) -> anyhow::Result<String> {
         let param = format!("remote.{}.url", self.original_remote);

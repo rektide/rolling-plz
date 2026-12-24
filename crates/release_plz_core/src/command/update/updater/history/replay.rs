@@ -43,6 +43,12 @@ impl<'a> ChangeReplay<'a> {
         // dropped with the walk of its package.
         let odb = git2::Odb::new()?;
         odb.add_disk_alternate(objects.as_str())?;
+        // libgit2's `add_disk_alternate` does not follow `info/alternates` inside
+        // the added directory, so register any chained alternates explicitly
+        // (needed for synthesized isolated temp repos and `--shared` clones).
+        for alternate in read_object_alternates(&objects)? {
+            odb.add_disk_alternate(alternate.as_str())?;
+        }
         odb.add_new_mempack_backend(1000)?;
         let repo = git2::Repository::from_odb(odb)?;
         // Remove user configuration and force the built-in text driver through
@@ -447,6 +453,32 @@ fn delta_paths<'a>(delta: &git2::DiffDelta<'a>) -> impl Iterator<Item = &'a [u8]
 fn objects_directory(repository: &Repo) -> anyhow::Result<Utf8PathBuf> {
     let objects = repository.git(&["rev-parse", "--git-path", "objects"])?;
     fs_utils::canonicalize_utf8(&repository.directory().join(objects))
+}
+
+/// Read alternate object directories declared in `<objects>/info/alternates`.
+fn read_object_alternates(objects: &Utf8Path) -> anyhow::Result<Vec<Utf8PathBuf>> {
+    let alternates_file = objects.join("info").join("alternates");
+    if !alternates_file.is_file() {
+        return Ok(Vec::new());
+    }
+    let content = fs_err::read_to_string(&alternates_file)?;
+    let mut result = Vec::new();
+    for line in content.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let path = Utf8Path::new(line);
+        let resolved = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            objects.join(path)
+        };
+        if resolved.is_dir() {
+            result.push(fs_utils::canonicalize_utf8(&resolved).unwrap_or(resolved));
+        }
+    }
+    Ok(result)
 }
 
 /// Whether all `modes` describe regular files, so that merging the contents as

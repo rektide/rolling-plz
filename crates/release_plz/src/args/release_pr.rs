@@ -1,3 +1,4 @@
+use clap::builder::NonEmptyStringValueParser;
 use release_plz_core::ReleasePrRequest;
 
 use crate::config::Config;
@@ -8,6 +9,10 @@ use super::{OutputType, update::Update};
 pub struct ReleasePr {
     #[command(flatten)]
     pub update: Update,
+    /// Target base branch for the pull request.
+    /// Overrides the current Git branch or Jujutsu bookmark inferred at `@-`.
+    #[arg(long, value_parser = NonEmptyStringValueParser::new())]
+    pub base_branch: Option<String>,
     /// Output format. If specified, prints the branch, URL and number of
     /// the release PR, if any.
     #[arg(short, long, value_enum)]
@@ -25,11 +30,16 @@ impl ReleasePr {
         let pr_body = config.workspace.pr_body.clone();
         let pr_labels = config.workspace.pr_labels.clone();
         let pr_draft = config.workspace.pr_draft;
+        let base_branch = self
+            .base_branch
+            .clone()
+            .or_else(|| config.workspace.pr_base_branch.clone());
         let update_request = self.update.update_request(config, cargo_metadata)?;
         let request = ReleasePrRequest::new(update_request)
             .mark_as_draft(pr_draft)
             .with_labels(pr_labels)
             .with_branch_prefix(pr_branch_prefix)
+            .with_base_branch(base_branch)
             .with_pr_name_template(pr_name)
             .with_pr_body_template(pr_body);
         Ok(request)

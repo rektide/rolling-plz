@@ -55,6 +55,11 @@ pub struct Release {
     #[arg(long, value_parser = NonEmptyStringValueParser::new())]
     pub repo_url: Option<String>,
 
+    /// Git remote name to use when discovering the repository URL or pushing signed tags.
+    /// Defaults to the tracking remote (or jj bookmark remote), falling back to `origin`.
+    #[arg(long, value_parser = NonEmptyStringValueParser::new())]
+    pub git_remote: Option<String>,
+
     /// Git token used to publish the GitHub/Gitea/GitLab release.
     #[arg(long, value_parser = NonEmptyStringValueParser::new(), env, hide_env_values=true)]
     pub git_token: Option<String>,
@@ -102,6 +107,12 @@ impl Release {
         if let Some(repo_url) = self.repo_url {
             req = req.with_repo_url(repo_url);
         }
+        if let Some(git_remote) = self
+            .git_remote
+            .or_else(|| config.workspace.git_remote.clone())
+        {
+            req = req.with_git_remote(git_remote);
+        }
         if let Some(git_release) = git_release {
             req = req.with_git_release(git_release);
         }
@@ -122,6 +133,10 @@ impl Release {
 impl RepoCommand for Release {
     fn repo_url(&self) -> Option<&str> {
         self.repo_url.as_deref()
+    }
+
+    fn git_remote(&self) -> Option<&str> {
+        self.git_remote.as_deref()
     }
 }
 
@@ -191,6 +206,7 @@ mod tests {
             token: None,
             dry_run: false,
             repo_url: None,
+            git_remote: None,
             git_token: None,
             forge: None,
             config: ConfigPath::default(),

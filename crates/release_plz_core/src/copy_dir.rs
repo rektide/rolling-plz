@@ -63,9 +63,12 @@ fn copy_directory(
         // Ignore the global `.gitignore` as it might cause issues.
         // For example, if it contains `.git/`, we will fail in recognizing the git directory later.
         .git_global(false)
-        // Skip the root `.git` entry (depth 1) and its descendants;
-        // the separate walker below copies them without ignore filtering.
-        .filter_entry(|entry| entry.depth() != 1 || entry.file_name() != ".git")
+        // Skip the root `.git` and `.jj` entries (depth 1) and their descendants;
+        // `.git` is handled by the separate walker below without ignore filtering,
+        // and `.jj` is VCS metadata that should never enter temporary Git copies.
+        .filter_entry(|entry| {
+            entry.depth() != 1 || (entry.file_name() != ".git" && entry.file_name() != ".jj")
+        })
         .build_parallel();
     let git_path = from.join(".git");
     let objects_path = git_path.join("objects");
@@ -134,14 +137,22 @@ fn copy_tracked_files(
 ) -> anyhow::Result<()> {
     // Only repository roots have their own index; plain directories and
     // uninitialized submodules must not discover a parent repository instead.
-    if !from.join(".git").try_exists()? {
+    let git_entry = from.join(".git");
+    if !git_entry.try_exists()? {
         return Ok(());
     }
+    let resolved_git_dir = if git_entry.is_file() {
+        resolve_git_file_dir(from)?
+    } else {
+        git_entry
+    };
     // Git supports index extensions such as split and sparse indexes that
     // libgit2 cannot read.
     let output = Command::new("git")
         .current_dir(from)
-        .args(["--git-dir=.git", "ls-files", "--stage", "-z"])
+        .arg("--git-dir")
+        .arg(&resolved_git_dir)
+        .args(["ls-files", "--stage", "-z"])
         .output()
         .context("cannot list tracked files while copying directory")?;
     anyhow::ensure!(
@@ -305,6 +316,286 @@ fn destination_path(
     let relative = strip_prefix(entry.path().try_into()?, from)?;
     dest_path.push(relative);
     Ok(dest_path)
+}
+
+/// Resolve the target Git directory referenced by a `.git` file (`gitdir: <path>`).
+pub(crate) fn resolve_git_file_dir(repo_dir: &Utf8Path) -> anyhow::Result<Utf8PathBuf> {
+    let git_file = repo_dir.join(".git");
+    let content = fs_err::read_to_string(&git_file)
+        .with_context(|| format!("failed to read `{git_file}`"))?;
+    let raw_target = content
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("gitdir:"))
+        .map(str::trim)
+        .with_context(|| format!("`{git_file}` does not contain a `gitdir:` entry"))?;
+    let target = Utf8Path::new(raw_target);
+    let resolved = if target.is_absolute() {
+        target.to_path_buf()
+    } else {
+        repo_dir.join(target)
+    };
+    crate::fs_utils::canonicalize_utf8(&resolved)
+        .with_context(|| format!("cannot resolve gitdir `{resolved}` from `{git_file}`"))
+}
+
+/// Resolve the Git common directory for a worktree `gitdir` (following `commondir` if present).
+pub(crate) fn resolve_git_common_dir(git_dir: &Utf8Path) -> anyhow::Result<Utf8PathBuf> {
+    let commondir_file = git_dir.join("commondir");
+    if commondir_file.is_file() {
+        let raw = fs_err::read_to_string(&commondir_file)
+            .with_context(|| format!("failed to read `{commondir_file}`"))?;
+        let raw = raw.trim();
+        let target = Utf8Path::new(raw);
+        let resolved = if target.is_absolute() {
+            target.to_path_buf()
+        } else {
+            git_dir.join(target)
+        };
+        crate::fs_utils::canonicalize_utf8(&resolved).with_context(|| {
+            format!("cannot resolve commondir `{resolved}` from `{commondir_file}`")
+        })
+    } else {
+        crate::fs_utils::canonicalize_utf8(git_dir)
+    }
+}
+
+/// Copy any tracked files from `from` into `to` that were skipped by `.gitignore` during the walk.
+pub(crate) fn copy_missing_tracked_paths(
+    from: &Utf8Path,
+    to: &Utf8Path,
+    tracked_paths: &[Utf8PathBuf],
+) -> anyhow::Result<()> {
+    for relative in tracked_paths {
+        let destination = to.join(relative);
+        if fs_err::symlink_metadata(&destination).is_ok() {
+            continue;
+        }
+        if relative
+            .ancestors()
+            .skip(1)
+            .any(|ancestor| !ancestor.as_str().is_empty() && from.join(ancestor).is_symlink())
+        {
+            continue;
+        }
+        let source = from.join(relative);
+        let metadata = match fs_err::symlink_metadata(&source) {
+            Ok(metadata) => metadata,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                continue;
+            }
+            Err(error) => return Err(error.into()),
+        };
+        if metadata.is_dir() {
+            continue;
+        }
+        if let Some(parent) = destination.parent() {
+            fs_err::create_dir_all(parent)?;
+        }
+        copy_entry(
+            from,
+            to,
+            &source,
+            &destination,
+            metadata.file_type(),
+            FileCopy::Copy,
+        )?;
+    }
+    Ok(())
+}
+
+/// Materialize an isolated standalone `<temp_root>/.git/` directory backed read-only
+/// by `backing_git_dir` (which may be bare or belong to a parent workspace).
+///
+/// The backing Git directory is never mutated: objects are shared read-only through
+/// `objects/info/alternates`, while refs, config, `HEAD`, and `index` live exclusively
+/// inside `<temp_root>/.git/`.
+pub(crate) fn synthesize_isolated_git_dir(
+    temp_root: &Utf8Path,
+    backing_git_dir: &Utf8Path,
+    worktree_git_dir: Option<&Utf8Path>,
+    detached_head_commit: Option<&str>,
+) -> anyhow::Result<()> {
+    let common_dir = match worktree_git_dir {
+        Some(wt) => resolve_git_common_dir(wt)?,
+        None => resolve_git_common_dir(backing_git_dir)?,
+    };
+
+    let temp_git = temp_root.join(".git");
+    if let Ok(meta) = fs_err::symlink_metadata(&temp_git) {
+        if meta.is_dir() {
+            fs_err::remove_dir_all(&temp_git)?;
+        } else {
+            fs_err::remove_file(&temp_git)?;
+        }
+    }
+
+    let objects_info_dir = temp_git.join("objects").join("info");
+    fs_err::create_dir_all(&objects_info_dir)?;
+    write_alternates_file(&common_dir, &objects_info_dir)?;
+
+    for subdir in ["refs", "info"] {
+        let src = common_dir.join(subdir);
+        if src.is_dir() {
+            copy_raw_tree(&src, &temp_git.join(subdir))?;
+        }
+    }
+    if !temp_git.join("refs").exists() {
+        fs_err::create_dir_all(temp_git.join("refs").join("heads"))?;
+        fs_err::create_dir_all(temp_git.join("refs").join("tags"))?;
+    }
+    for file in ["packed-refs", "config"] {
+        let src = common_dir.join(file);
+        if src.is_file() {
+            fs_err::copy(&src, temp_git.join(file))?;
+        }
+    }
+
+    // Write HEAD before running `git --git-dir ... config` so Git recognizes
+    // `temp_git` as a valid repository directory.
+    if let Some(commit) = detached_head_commit {
+        fs_err::write(temp_git.join("HEAD"), format!("{commit}\n"))?;
+    } else if let Some(wt) = worktree_git_dir
+        && wt.join("HEAD").is_file()
+    {
+        fs_err::copy(wt.join("HEAD"), temp_git.join("HEAD"))?;
+    } else {
+        fs_err::copy(common_dir.join("HEAD"), temp_git.join("HEAD"))?;
+    }
+
+    // Normalize config in the isolated temp repo so bare backing stores
+    // (e.g. `.jj/repo/store/git`) behave as normal working-tree Git repos.
+    let status = Command::new("git")
+        .arg("--git-dir")
+        .arg(&temp_git)
+        .args(["config", "core.bare", "false"])
+        .status()
+        .context("failed to set core.bare=false in isolated temp git repo")?;
+    anyhow::ensure!(
+        status.success(),
+        "failed to set core.bare=false in `{temp_git}`"
+    );
+    drop(
+        Command::new("git")
+            .arg("--git-dir")
+            .arg(&temp_git)
+            .args(["config", "--unset-all", "core.worktree"])
+            .output(),
+    );
+
+    if detached_head_commit.is_none()
+        && let Some(wt) = worktree_git_dir
+        && wt.join("index").is_file()
+    {
+        fs_err::copy(wt.join("index"), temp_git.join("index"))?;
+    } else {
+        let output = Command::new("git")
+            .arg("--git-dir")
+            .arg(&temp_git)
+            .arg("--work-tree")
+            .arg(temp_root)
+            .args(["read-tree", "HEAD"])
+            .output()
+            .context("failed to populate index in isolated temp git repo")?;
+        anyhow::ensure!(
+            output.status.success(),
+            "failed to run `git read-tree HEAD` in `{temp_root}`: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+
+    Ok(())
+}
+
+/// Ensure all tags known to jj are present in `<temp_git_dir>/refs/tags/`
+/// without overwriting annotated Git tags that already peel to the same commit.
+pub(crate) fn sync_jj_tags_into_git_dir(
+    temp_git_dir: &Utf8Path,
+    jj_tags: &[(String, String)],
+) -> anyhow::Result<()> {
+    let tags_dir = temp_git_dir.join("refs").join("tags");
+    for (name, commit_id) in jj_tags {
+        let rev_spec = format!("refs/tags/{name}^{{commit}}");
+        let existing_matches = Command::new("git")
+            .arg("--git-dir")
+            .arg(temp_git_dir)
+            .args(["rev-parse", "--verify", "--quiet", &rev_spec])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .is_some_and(|existing| existing.trim() == commit_id);
+        if existing_matches {
+            continue;
+        }
+        let ref_path = tags_dir.join(name);
+        if let Some(parent) = ref_path.parent() {
+            fs_err::create_dir_all(parent)?;
+        }
+        fs_err::write(&ref_path, format!("{commit_id}\n"))?;
+    }
+    Ok(())
+}
+
+fn write_alternates_file(common_dir: &Utf8Path, objects_info_dir: &Utf8Path) -> anyhow::Result<()> {
+    let backing_objects = crate::fs_utils::canonicalize_utf8(&common_dir.join("objects"))
+        .with_context(|| format!("missing Git objects directory in `{common_dir}`"))?;
+    let mut alternates = vec![backing_objects.clone()];
+    let backing_alternates = backing_objects.join("info").join("alternates");
+    if backing_alternates.is_file() {
+        let content = fs_err::read_to_string(&backing_alternates)?;
+        for line in content.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let alt = Utf8Path::new(line);
+            let resolved = if alt.is_absolute() {
+                alt.to_path_buf()
+            } else {
+                backing_objects.join(alt)
+            };
+            if resolved.is_dir() {
+                alternates.push(crate::fs_utils::canonicalize_utf8(&resolved).unwrap_or(resolved));
+            }
+        }
+    }
+    let alternates_body = alternates
+        .iter()
+        .map(Utf8PathBuf::as_path)
+        .map(Utf8Path::as_str)
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs_err::write(
+        objects_info_dir.join("alternates"),
+        format!("{alternates_body}\n"),
+    )?;
+    Ok(())
+}
+
+#[expect(clippy::filetype_is_file)] // only copy directories and regular files inside git metadata
+fn copy_raw_tree(src: &Utf8Path, dst: &Utf8Path) -> anyhow::Result<()> {
+    fs_err::create_dir_all(dst)?;
+    for entry in fs_err::read_dir(src)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let src_path = Utf8PathBuf::from_path_buf(entry.path())
+            .map_err(|p| anyhow::anyhow!("non-UTF-8 path in git metadata: {}", p.display()))?;
+        let name = src_path
+            .file_name()
+            .context("missing file name in git metadata")?;
+        let dst_path = dst.join(name);
+        if file_type.is_dir() {
+            copy_raw_tree(&src_path, &dst_path)?;
+        } else if file_type.is_file() {
+            fs_err::copy(&src_path, &dst_path)?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

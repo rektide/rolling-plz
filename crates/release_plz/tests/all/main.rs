@@ -5,6 +5,7 @@ mod git_only;
 mod helpers;
 #[cfg(feature = "docker-tests")]
 mod history;
+mod jj;
 mod release;
 mod release_pr;
 mod set_version;

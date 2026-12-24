@@ -14,9 +14,9 @@ use crate::{
     tera::{default_tag_name, tera_context},
 };
 use crate::{
-    Publishable as _, ReleaseMetadata, ReleaseMetadataBuilder, copy_to_temp_dir,
+    Publishable as _, ReleaseMetadata, ReleaseMetadataBuilder,
     fs_utils::{self, strip_prefix},
-    manifest_dir, new_manifest_dir_path,
+    manifest_dir,
     release_order::release_order,
     root_repo_path_from_manifest_dir,
     tmp_repo::TempRepo,
@@ -130,17 +130,16 @@ impl Project {
 
     /// Copy this project in a temporary repository and return the repository.
     /// We copy the project in another directory in order to avoid altering it.
-    pub(crate) fn get_repo(&self) -> anyhow::Result<TempRepo> {
-        let tmp_project_root_parent = copy_to_temp_dir(&self.root)?;
-        let tmp_project_manifest_dir = new_manifest_dir_path(
+    pub(crate) fn get_repo_with_remote(
+        &self,
+        explicit_remote: Option<&str>,
+    ) -> anyhow::Result<TempRepo> {
+        let (repository, tmp_project_manifest_dir) = TempRepo::from_project_and_manifest_dir(
             &self.root,
             &self.manifest_dir,
-            tmp_project_root_parent.path(),
+            explicit_remote,
         )?;
         debug!("tmp_project_manifest_dir: {tmp_project_manifest_dir:?}");
-
-        let tmp_project_root = new_project_root(&self.root, tmp_project_root_parent.path())?;
-        let repository = TempRepo::new(tmp_project_root_parent, tmp_project_root)?;
         Ok(repository)
     }
 

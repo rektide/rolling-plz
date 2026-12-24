@@ -5,6 +5,25 @@
 
 ## [Unreleased]
 
+## [0.1.1](https://github.com/rektide/rolling-plz/compare/rolling-plz-core-v0.1.0...rolling-plz-core-v0.1.1) - 2026-12-24
+
+### Added
+
+- Add `jj` workspace discovery (`rolling_plz_core::jj`) supporting colocated,
+  non-colocated, and secondary `jj workspace add` checkouts with stub-`.git` validation
+  and native `jj tag list` syncing into isolated temporary Git repositories.
+- Isolate `git_only` worktree reconstruction and `release` `cargo publish` inside
+  temporary repositories backed by read-only Git object alternates (`ChangeReplay`
+  supports chained `objects/info/alternates`).
+- Add `UpdateRequest::with_git_remote`, `ReleaseRequest::with_git_remote`, and
+  `ReleasePrRequest::with_base_branch` along with bookmark/remote inference for
+  floating empty `@` commits in `jj`.
+
+### Fixed
+
+- *(update)* bump versions that only differ from the registry in build metadata
+  ([upstream #3370](https://github.com/release-plz/release-plz/pull/3370))
+
 ## [0.1.0]
 
 ### Added

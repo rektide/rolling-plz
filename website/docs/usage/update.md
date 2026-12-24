@@ -24,3 +24,12 @@ unpublished changes.
 ![release-plz update](https://user-images.githubusercontent.com/11428655/160762832-54300ddb-ec9c-4538-a611-c66490c47333.gif)
 
 To learn more, run `release-plz update --help`.
+
+## Jujutsu (`jj`) workspaces
+
+`release-plz update` works in both colocated and non-colocated `jj` workspaces (including secondary
+workspaces created with `jj workspace add`). Commit your changes or create an empty working copy
+(`jj new <revision>`) before running `update`; edits to `Cargo.toml`, `Cargo.lock`, and
+`CHANGELOG.md` are written directly into `@` for review and `jj commit`. Pass `--git-remote`
+(or set [`git_remote`](../config.md#the-git_remote-field)) to generate changelog links against a
+fork remote other than `origin`.

@@ -94,6 +94,8 @@ the following sections:
   - [`git_tag_name`](#the-git_tag_name-field) — Customize git tag pattern.
   - [`git_release_generate_notes`](#the-git_release_generate_notes-field) — Generate release notes server-side.
   - [`git_only`](#the-git_only-field) — Use git tags instead of cargo registry.
+  - [`git_remote`](#the-git_remote-field) — Git remote name for URLs, signed tags, and PR branches.
+  - [`pr_base_branch`](#the-pr_base_branch-field) — Target base branch for release PRs.
   - [`pr_branch_prefix`](#the-pr_branch_prefix-field) — Release PR branch prefix.
   - [`pr_draft`](#the-pr_draft-field) — Open the release Pull Request as a draft.
   - [`pr_name`](#the-pr_name-field) — Customize the name of the release Pull Request.
@@ -584,6 +586,24 @@ pr_body = """
 This PR was generated with [release-plz](https://github.com/release-plz/release-plz/).
 """
 ````
+
+#### The `git_remote` field
+
+Git remote name used when resolving the repository URL, pushing signed tags, or pushing/rebasing release PR branches.
+
+Useful when releasing from a fork where `origin` points to an upstream repository and your fork lives at another remote (for example, `git_remote = "fork"`).
+
+Precedence:
+1. CLI `--git-remote`
+2. `[workspace] git_remote`
+3. In Jujutsu (`jj`) workspaces, the unique remote tracked by the bookmark at `@-` (or `pr_base_branch`)
+4. Git's upstream tracking remote (`@{upstream}`), falling back to `origin`
+
+#### The `pr_base_branch` field
+
+Target base branch for release pull requests opened by `release-pr`.
+
+Useful when running `release-pr` from a detached `HEAD` or a Jujutsu (`jj`) workspace where multiple bookmarks point to `@-`. Can be overridden on the command line with `--base-branch`.
 
 #### The `pr_branch_prefix` field
 

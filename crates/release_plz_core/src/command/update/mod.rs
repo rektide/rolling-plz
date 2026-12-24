@@ -55,7 +55,12 @@ pub async fn update(input: &UpdateRequest) -> anyhow::Result<(PackagesUpdate, Te
         update_cargo_lock(local_manifest_dir, input.should_update_dependencies())?;
 
         let local_repo_root = root_repo_path_from_manifest_dir(local_manifest_dir)?;
-        let there_are_commits_to_push = Repo::new(local_repo_root)?.is_clean().is_err();
+        let there_are_commits_to_push =
+            if let Some(jj) = crate::jj::discover_jj_workspace(&local_repo_root)? {
+                !jj.query_tip_state()?.is_clean
+            } else {
+                Repo::new(local_repo_root)?.is_clean().is_err()
+            };
         if !there_are_commits_to_push {
             info!("the repository is already up-to-date");
         }

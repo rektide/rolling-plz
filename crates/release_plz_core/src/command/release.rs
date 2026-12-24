@@ -52,6 +52,8 @@ pub struct ReleaseRequest {
     /// It is used to create the git release.
     /// It defaults to the url of the default remote.
     repo_url: Option<String>,
+    /// Git remote name to use when pushing signed tags or resolving remote URLs.
+    git_remote: Option<String>,
     /// Package-specific configurations.
     packages_config: PackagesConfig,
     /// publish timeout
@@ -70,6 +72,7 @@ impl ReleaseRequest {
             dry_run: false,
             git_release: None,
             repo_url: None,
+            git_remote: None,
             packages_config: PackagesConfig::default(),
             publish_timeout: minutes_30,
             release_always: true,
@@ -106,6 +109,16 @@ impl ReleaseRequest {
     pub fn with_repo_url(mut self, repo_url: impl Into<String>) -> Self {
         self.repo_url = Some(repo_url.into());
         self
+    }
+
+    pub fn with_git_remote(mut self, git_remote: impl Into<String>) -> Self {
+        self.git_remote = Some(git_remote.into());
+        self
+    }
+
+    #[must_use]
+    pub fn git_remote(&self) -> Option<&str> {
+        self.git_remote.as_deref()
     }
 
     pub fn with_default_package_config(mut self, config: ReleaseConfig) -> Self {
@@ -564,8 +577,40 @@ pub async fn release(input: &ReleaseRequest) -> anyhow::Result<Option<Release>> 
         &input.metadata,
         input,
     )?;
-    let repo = Repo::new(&input.metadata.workspace_root)?;
     let git_client = get_git_client(input)?;
+
+    if crate::jj::discover_jj_workspace(&input.metadata.workspace_root)?.is_some() {
+        let temp_repo = project.get_repo_with_remote(input.git_remote())?;
+        let repo = &temp_repo.repo;
+        let should_release = should_release(input, repo, &git_client).await?;
+        debug!("should release: {should_release:?}");
+
+        if should_release == ShouldRelease::No {
+            debug!("skipping release");
+            return Ok(None);
+        }
+
+        if let ShouldRelease::YesWithCommit(commit) = &should_release {
+            if let Err(e) = repo.checkout(commit) {
+                warn!("failed to checkout commit {commit}: {e:#}. Releasing from HEAD.");
+            } else {
+                debug!("checking out commit {commit} in isolated temporary repository");
+            }
+        }
+
+        let publish_relocation = PublishRelocation {
+            original_root: project.root(),
+            isolated_root: repo.directory(),
+        };
+        return release_packages(input, &project, repo, &git_client, Some(publish_relocation))
+            .await;
+    }
+
+    let mut repo = Repo::new(&input.metadata.workspace_root)?;
+    if let Some(remote) = input.git_remote() {
+        repo = repo.with_remote(remote);
+        repo.ensure_remote_exists()?;
+    }
     let should_release = should_release(input, &repo, &git_client).await?;
     debug!("should release: {should_release:?}");
 
@@ -590,7 +635,7 @@ pub async fn release(input: &ReleaseRequest) -> anyhow::Result<Option<Release>> 
     }
 
     // Don't return the error immediately because we want to go back to the previous commit if needed
-    let release = release_packages(input, &project, &repo, &git_client).await;
+    let release = release_packages(input, &project, &repo, &git_client, None).await;
 
     // Go back to the previous commit so that the user finds
     // the repository in the same commit they launched release-plz.
@@ -602,11 +647,34 @@ pub async fn release(input: &ReleaseRequest) -> anyhow::Result<Option<Release>> 
     release
 }
 
+#[derive(Clone, Copy)]
+struct PublishRelocation<'a> {
+    original_root: &'a Utf8Path,
+    isolated_root: &'a Utf8Path,
+}
+
+impl PublishRelocation<'_> {
+    fn relocate(&self, path: &Utf8Path) -> Utf8PathBuf {
+        let canonical_orig = crate::fs_utils::canonicalize_utf8(self.original_root)
+            .unwrap_or_else(|_| self.original_root.to_path_buf());
+        let canonical_path =
+            crate::fs_utils::canonicalize_utf8(path).unwrap_or_else(|_| path.to_path_buf());
+        if let Ok(rel) = canonical_path.strip_prefix(&canonical_orig) {
+            self.isolated_root.join(rel)
+        } else if let Ok(rel) = path.strip_prefix(self.original_root) {
+            self.isolated_root.join(rel)
+        } else {
+            path.to_path_buf()
+        }
+    }
+}
+
 async fn release_packages(
     input: &ReleaseRequest,
     project: &Project,
     repo: &Repo,
     git_client: &GitClient,
+    relocation: Option<PublishRelocation<'_>>,
 ) -> anyhow::Result<Option<Release>> {
     // Packages are already ordered by release order.
     let packages: Vec<_> = project
@@ -623,6 +691,7 @@ async fn release_packages(
         git_client,
         pr_authors: HashMap::new(),
         trusted_publishing_client: None,
+        relocation,
     };
     for package in packages {
         if let Some(pkg_release) =
@@ -649,6 +718,9 @@ struct ReleaseContext<'a> {
     pr_authors: HashMap<u64, String>,
     /// The same trusted publishing token can be used for all packages.
     trusted_publishing_client: Option<trusted_publishing::TrustedPublisher>,
+    /// When releasing from an isolated temporary checkout (e.g. for jj workspaces),
+    /// maps paths from the original repository into the isolated checkout.
+    relocation: Option<PublishRelocation<'a>>,
 }
 
 impl ReleaseContext<'_> {
@@ -680,7 +752,7 @@ async fn release_package_if_needed(
         return Ok(None);
     }
 
-    let changelog = last_changelog_entry(input, package);
+    let changelog = last_changelog_entry(input, package, context.relocation);
     let prs = prs_from_text(&changelog);
     let release_info = ReleaseInfo {
         package,
@@ -883,6 +955,7 @@ async fn release_package(
             workspace_root,
             publish_token.as_ref(),
             registry_name,
+            context.relocation,
         )
         .context("failed to run cargo publish")?;
         if !output.status.success()
@@ -1198,12 +1271,21 @@ fn run_cargo_publish(
     workspace_root: &Utf8Path,
     token: Option<&SecretString>,
     registry: Option<&str>,
+    relocation: Option<PublishRelocation<'_>>,
 ) -> anyhow::Result<CmdOutput> {
+    let manifest_path = relocation.map_or_else(
+        || package.manifest_path.clone(),
+        |r| r.relocate(&package.manifest_path),
+    );
+    let publish_workspace_root = relocation.map_or_else(
+        || workspace_root.to_path_buf(),
+        |r| r.relocate(workspace_root),
+    );
     let mut args = vec!["publish"];
     args.push("--color");
     args.push("always");
     args.push("--manifest-path");
-    args.push(package.manifest_path.as_ref());
+    args.push(manifest_path.as_ref());
     // We specify the package name to allow publishing root packages.
     // See https://github.com/release-plz/release-plz/issues/1545
     args.push("--package");
@@ -1234,8 +1316,14 @@ fn run_cargo_publish(
     if input.all_features(&package.name) {
         args.push("--all-features");
     }
-    let envs = token.map_or_default(|token| vec![(token_env_var, token.clone())]);
-    run_cargo_with_env(workspace_root, &args, &envs)
+    let mut envs = token.map_or_default(|token| vec![(token_env_var, token.clone())]);
+    if relocation.is_some() {
+        envs.push((
+            "CARGO_TARGET_DIR".to_string(),
+            SecretString::from(input.metadata.target_directory.to_string()),
+        ));
+    }
+    run_cargo_with_env(&publish_workspace_root, &args, &envs)
 }
 
 /// Return an empty string if the changelog cannot be parsed.
@@ -1266,12 +1354,17 @@ fn release_body(
 }
 
 /// Return an empty string if not found.
-fn last_changelog_entry(req: &ReleaseRequest, package: &Package) -> String {
+fn last_changelog_entry(
+    req: &ReleaseRequest,
+    package: &Package,
+    relocation: Option<PublishRelocation<'_>>,
+) -> String {
     let changelog_update = req.get_package_config(&package.name).changelog_update;
     if !changelog_update {
         return String::new();
     }
     let changelog_path = req.changelog_path(package);
+    let changelog_path = relocation.map_or(changelog_path.clone(), |r| r.relocate(&changelog_path));
     match changelog_parser::last_changes(&changelog_path) {
         Ok(Some(changes)) => changes,
         Ok(None) => {

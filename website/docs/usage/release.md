@@ -215,15 +215,17 @@ of PR 22 is PR 20, not PR 21.
 
 ## Detached HEAD and Jujutsu (jj)
 
-`release-plz release` supports detached Git HEADs, including
-[colocated jj repositories](https://docs.jj-vcs.dev/latest/git-compatibility/#colocated-jujutsugit-workspaces).
-It starts from the commit checked out in Git's `HEAD` and then applies the logic
-described in [What commit is released](#what-commit-is-released).
+`release-plz` supports detached Git HEADs as well as both
+[colocated](https://docs.jj-vcs.dev/latest/git-compatibility/#colocated-jujutsugit-workspaces)
+and **non-colocated** Jujutsu (`jj`) workspaces (including secondary workspaces created with
+`jj workspace add`).
 
-Before releasing with jj, create an empty working-copy change on top of the
-commit you want to release, for example with `jj new <revision>`.
-This makes Git's `HEAD` point to that commit and leaves the Git working tree clean.
-Since a detached HEAD has no upstream branch, release-plz reads the repository
-URL from the `origin` remote.
-If you sign tags (`tag.gpgSign=true`), the `origin` remote must point to the target
-repository because signed tags are pushed via Git.
+In a `jj` workspace:
+- Leave a clean floating empty working-copy commit `@` on top of the revision you want to release
+  (for example after `jj commit` or `jj new <revision>`). `release-plz` analyzes and releases `@-`
+  without mutating your `jj` workspace or parent `.git` directory.
+- Tags created with `jj tag set` are read natively via `jj tag list` even before `jj git export`.
+- To target a fork remote rather than `origin`, pass `--git-remote <remote>` or set
+  [`git_remote`](../config.md#the-git_remote-field) in configuration (or track a bookmark on that
+  remote at `@-`). If you sign tags (`tag.gpgSign=true`), signed tags are pushed to that selected
+  remote from an isolated temporary checkout.

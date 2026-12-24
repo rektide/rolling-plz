@@ -18,6 +18,15 @@ packages with unpublished changes.
 
 To learn more, run `release-plz release-pr --help`.
 
+## Jujutsu (`jj`) and detached HEAD
+
+In a colocated or non-colocated `jj` workspace with an empty working-copy commit `@` atop `@-`,
+`release-plz release-pr` automatically infers the PR base branch from a unique `jj` bookmark
+pointing at `@-` (preferring one that tracks a remote if untracked milestone bookmarks also point
+there) and resolves the fork remote from that tracked bookmark or `--git-remote` /
+[`git_remote`](../config.md#the-git_remote-field). You can also specify the target base branch
+explicitly with `--base-branch` or [`pr_base_branch`](../config.md#the-pr_base_branch-field).
+
 ## PR update
 
 If there's already an open release PR:

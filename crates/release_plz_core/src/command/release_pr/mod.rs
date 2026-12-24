@@ -18,8 +18,8 @@ use crate::git::forge::{
 use crate::git::github_graphql;
 use crate::pr::{DEFAULT_BRANCH_PREFIX, Pr};
 use crate::{
-    PackagesUpdate, copy_to_temp_dir, new_manifest_dir_path, new_project_root,
-    publishable_packages_from_manifest, root_repo_path_from_manifest_dir, update,
+    PackagesUpdate, jj::discover_jj_workspace, publishable_packages_from_manifest,
+    root_repo_path_from_manifest_dir, tmp_repo::TempRepo, update,
 };
 
 use super::update_request::UpdateRequest;
@@ -37,6 +37,8 @@ pub struct ReleasePrRequest {
     labels: Vec<String>,
     /// PR Branch Prefix
     branch_prefix: String,
+    /// Target base branch for the pull request (overrides the current branch or jj bookmark).
+    base_branch: Option<String>,
     pub update_request: UpdateRequest,
 }
 
@@ -48,6 +50,7 @@ impl ReleasePrRequest {
             draft: false,
             labels: vec![],
             branch_prefix: DEFAULT_BRANCH_PREFIX.to_string(),
+            base_branch: None,
             update_request,
         }
     }
@@ -77,6 +80,16 @@ impl ReleasePrRequest {
             self.branch_prefix = branch_prefix;
         }
         self
+    }
+
+    pub fn with_base_branch(mut self, base_branch: Option<String>) -> Self {
+        self.base_branch = base_branch;
+        self
+    }
+
+    #[must_use]
+    pub fn base_branch(&self) -> Option<&str> {
+        self.base_branch.as_deref()
     }
 }
 
@@ -127,10 +140,7 @@ pub struct PrPackageRelease {
 pub async fn release_pr(input: &ReleasePrRequest) -> anyhow::Result<Option<ReleasePr>> {
     let manifest_dir = input.update_request.local_manifest_dir()?;
     let original_project_root = root_repo_path_from_manifest_dir(manifest_dir)?;
-    anyhow::ensure!(
-        !Repo::new(&original_project_root)?.is_head_detached()?,
-        "release-pr requires a branch. Check out the target branch instead of a detached HEAD"
-    );
+    let (base_branch, git_remote) = resolve_release_pr_target(&original_project_root, input)?;
     validate_labels(&input.labels)?;
     let git_client = input
         .update_request
@@ -144,15 +154,11 @@ pub async fn release_pr(input: &ReleasePrRequest) -> anyhow::Result<Option<Relea
         let branch_prefix = input.branch_prefix.clone();
         async move { git_client.opened_prs(&branch_prefix).await }.in_current_span()
     }));
-    let tmp_project_root_parent = copy_to_temp_dir(&original_project_root)?;
-    let tmp_project_manifest_dir = new_manifest_dir_path(
+    let (tmp_repo, tmp_project_manifest_dir) = TempRepo::from_project_and_manifest_dir(
         &original_project_root,
         manifest_dir,
-        tmp_project_root_parent.path(),
+        Some(&git_remote),
     )?;
-
-    let tmp_project_root =
-        new_project_root(&original_project_root, tmp_project_root_parent.path())?;
 
     // NOTE: I was planning on using worktrees here too, but a bunch of the tests started failing
     // so I went back to using full copies.
@@ -160,6 +166,7 @@ pub async fn release_pr(input: &ReleasePrRequest) -> anyhow::Result<Option<Relea
     let new_update_request = input
         .update_request
         .clone()
+        .with_git_remote(git_remote.clone())
         .set_local_manifest(&local_manifest)
         .context("can't find temporary project")?;
     let (packages_to_update, _temp_repository) = update(&new_update_request)
@@ -167,8 +174,7 @@ pub async fn release_pr(input: &ReleasePrRequest) -> anyhow::Result<Option<Relea
         .context("failed to update packages")?;
 
     if !packages_to_update.updates().is_empty() {
-        let unreleased_package_worktree_repo =
-            Repo::new(&tmp_project_root).context("create new repo")?;
+        let unreleased_package_worktree_repo = tmp_repo.repo;
         let there_are_commits_to_push = unreleased_package_worktree_repo.is_clean().is_err();
         if there_are_commits_to_push {
             let opened_release_prs = opened_release_prs
@@ -180,6 +186,7 @@ pub async fn release_pr(input: &ReleasePrRequest) -> anyhow::Result<Option<Relea
                 &git_client,
                 &unreleased_package_worktree_repo,
                 &opened_release_prs,
+                &base_branch,
                 input,
             )
             .await?;
@@ -190,12 +197,45 @@ pub async fn release_pr(input: &ReleasePrRequest) -> anyhow::Result<Option<Relea
     Ok(None)
 }
 
+fn resolve_release_pr_target(
+    original_project_root: &Utf8Path,
+    input: &ReleasePrRequest,
+) -> anyhow::Result<(String, String)> {
+    if let Some(jj) = discover_jj_workspace(original_project_root)? {
+        let tip = jj.query_tip_state()?;
+        let base_branch =
+            jj.resolve_base_branch(&tip, input.base_branch(), input.update_request.git_remote())?;
+        let git_remote =
+            jj.resolve_remote(&tip, input.update_request.git_remote(), Some(&base_branch))?;
+        return Ok((base_branch, git_remote));
+    }
+
+    let mut original_repo = Repo::new(original_project_root)?;
+    if let Some(remote) = input.update_request.git_remote() {
+        original_repo = original_repo.with_remote(remote);
+        original_repo.ensure_remote_exists()?;
+    }
+
+    let base_branch = if let Some(branch) = input.base_branch() {
+        branch.to_string()
+    } else {
+        anyhow::ensure!(
+            !original_repo.is_head_detached()?,
+            "release-pr requires a branch. Check out the target branch instead of a detached HEAD, or specify `--base-branch`"
+        );
+        original_repo.original_branch().to_string()
+    };
+    let git_remote = original_repo.original_remote().to_string();
+    Ok((base_branch, git_remote))
+}
+
 async fn open_or_update_release_pr(
     local_manifest: &Utf8Path,
     packages_to_update: &PackagesUpdate,
     git_client: &GitClient,
     repo: &Repo,
     opened_release_prs: &[GitPr],
+    base_branch: &str,
     input: &ReleasePrRequest,
 ) -> anyhow::Result<ReleasePr> {
     // Close all release-plz prs, except one.
@@ -211,7 +251,7 @@ async fn open_or_update_release_pr(
         let project_contains_multiple_pub_packages =
             publishable_packages_from_manifest(local_manifest)?.len() > 1;
         Pr::new(
-            repo.original_branch(),
+            base_branch,
             packages_to_update,
             project_contains_multiple_pub_packages,
             &input.branch_prefix,
@@ -332,12 +372,14 @@ async fn update_pr(
         // See https://github.com/release-plz/release-plz/issues/2957
         github_force_push(git_client, opened_pr.branch(), &new_pr.title, repository).await?;
     } else {
-        update_pr_branch(commits_number, opened_pr, repository).with_context(|| {
-            format!(
-                "failed to update pr branch with changes from `{}` branch",
-                repository.original_branch()
-            )
-        })?;
+        update_pr_branch(commits_number, opened_pr, &new_pr.base_branch, repository).with_context(
+            || {
+                format!(
+                    "failed to update pr branch with changes from `{}` branch",
+                    new_pr.base_branch
+                )
+            },
+        )?;
         force_push(opened_pr.branch(), &new_pr.title, repository)?;
     }
     let pr_edit = {
@@ -367,12 +409,13 @@ async fn update_pr(
 fn update_pr_branch(
     commits_number: usize,
     opened_pr: &GitPr,
+    base_branch: &str,
     repository: &Repo,
 ) -> anyhow::Result<()> {
     // save local work
     repository.git(&["stash", "--include-untracked"])?;
 
-    reset_branch(opened_pr, commits_number, repository).inspect_err(|_e| {
+    reset_branch(opened_pr, commits_number, base_branch, repository).inspect_err(|_e| {
         // restore local work
         if let Err(e) = repository.stash_pop() {
             tracing::error!("cannot restore local work: {:?}", e);
@@ -382,19 +425,24 @@ fn update_pr_branch(
     Ok(())
 }
 
-fn reset_branch(pr: &GitPr, commits_number: usize, repository: &Repo) -> anyhow::Result<()> {
+fn reset_branch(
+    pr: &GitPr,
+    commits_number: usize,
+    base_branch: &str,
+    repository: &Repo,
+) -> anyhow::Result<()> {
     if repository.checkout(pr.branch()).is_err() {
-        repository.git(&["pull"])?;
-        repository.checkout(pr.branch())?;
+        repository.fetch(pr.branch())?;
+        repository.git(&["checkout", "-B", pr.branch(), "FETCH_HEAD"])?;
     }
 
     let head = format!("HEAD~{commits_number}");
     repository.git(&["reset", "--hard", &head])?;
 
-    repository.fetch(repository.original_branch())?;
+    repository.fetch(base_branch)?;
 
     // Update PR branch with latest changes from the default branch.
-    if let Err(e) = repository.git(&["rebase", repository.original_branch()]) {
+    if let Err(e) = repository.git(&["rebase", "FETCH_HEAD"]) {
         // Get back to the state before "git rebase" to clean the merge conflict.
         repository.git(&["rebase ", "--abort"])?;
         return Err(e.context("cannot rebase from default branch"));

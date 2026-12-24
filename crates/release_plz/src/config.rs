@@ -229,6 +229,14 @@ pub struct Workspace {
     /// # PR Branch Prefix
     /// Prefix for the PR Branch
     pub pr_branch_prefix: Option<String>,
+    /// # PR Base Branch
+    /// Target base branch for release PRs. Useful when `HEAD` is detached or in Jujutsu (`jj`)
+    /// workspaces where multiple bookmarks point to the analyzed revision.
+    pub pr_base_branch: Option<String>,
+    /// # Git Remote
+    /// Git remote name used when discovering the repository URL, pushing signed tags,
+    /// or opening/updating release PRs (defaults to the tracking remote or `origin`).
+    pub git_remote: Option<String>,
     /// # Publish Timeout
     /// Timeout for the publishing process
     pub publish_timeout: Option<String>,
@@ -270,6 +278,8 @@ impl Default for Workspace {
             pr_draft: false,
             pr_labels: Vec::new(),
             pr_branch_prefix: None,
+            pr_base_branch: None,
+            git_remote: None,
             publish_timeout: None,
             release_commits: None,
             release_always: None,
@@ -734,6 +744,8 @@ mod tests {
                 pr_draft: false,
                 pr_labels: vec![],
                 pr_branch_prefix: Some("f-".to_string()),
+                pr_base_branch: None,
+                git_remote: None,
                 publish_timeout: Some("10m".to_string()),
                 release_commits: Some("^feat:".to_string()),
                 release_always: None,
@@ -849,6 +861,8 @@ mod tests {
                 pr_draft: false,
                 pr_labels: vec!["label1".to_string()],
                 pr_branch_prefix: Some("f-".to_string()),
+                pr_base_branch: None,
+                git_remote: None,
                 packages_defaults: PackageConfig {
                     semver_check: None,
                     changelog_update: true.into(),

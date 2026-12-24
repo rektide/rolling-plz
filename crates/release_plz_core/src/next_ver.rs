@@ -225,10 +225,21 @@ pub async fn next_versions(input: &UpdateRequest) -> anyhow::Result<(PackagesUpd
 
     let is_multi_package = local_project.contains_multiple_releasable_packages();
 
+    // Create a temporary isolated repository for git operations before any git_only
+    // reconstruction so that worktrees and tag reads never touch the user's real repo
+    // and work seamlessly for non-colocated jj workspaces.
+    let repository = local_project
+        .get_repo_with_remote(input.git_remote())
+        .context("failed to determine local project repository")?;
+
     // Process git_only packages (version determined from git tags).
     // Worktrees must be kept alive until we're done with the packages.
-    let (mut all_packages, _worktrees) =
-        collect_git_only_packages(git_only_packages, input, is_multi_package)?;
+    let (mut all_packages, _worktrees) = collect_git_only_packages(
+        git_only_packages,
+        repository.repo.directory(),
+        input,
+        is_multi_package,
+    )?;
 
     // Process registry packages (version determined from registry)
     let (registry_pkgs, registry_collection) = collect_registry_packages(
@@ -243,15 +254,17 @@ pub async fn next_versions(input: &UpdateRequest) -> anyhow::Result<(PackagesUpd
     // because otherwise the temp dir contained within it gets dropped and cleaned up.
     let release_packages = registry_collection.with_packages(all_packages);
 
-    // Create a temporary isolated repository for git operations.
-    // This ensures that git checkouts and other operations don't affect the user's working directory.
-    let repository = local_project
-        .get_repo()
-        .context("failed to determine local project repository")?;
-
     let repo_is_clean_result = repository.repo.is_clean();
     if !input.allow_dirty() {
-        repo_is_clean_result?;
+        if let Err(err) = repo_is_clean_result {
+            if repository.jj.is_some() {
+                return Err(err.context(
+                    "the jj working copy (`@`) has uncommitted changes; \
+                     run `jj commit` or `jj new`, or pass `--allow-dirty`",
+                ));
+            }
+            return Err(err);
+        }
     } else if repo_is_clean_result.is_err() {
         // Stash uncommitted changes so we can freely check out other commits.
         // This function runs inside a temporary repository, so this has no
@@ -278,6 +291,7 @@ pub async fn next_versions(input: &UpdateRequest) -> anyhow::Result<(PackagesUpd
 /// - A list of worktrees that must be kept alive until we're done with the packages
 fn collect_git_only_packages(
     git_only_packages: Vec<&Package>,
+    repo_dir: &Utf8Path,
     input: &UpdateRequest,
     is_multi_package: bool,
 ) -> anyhow::Result<(
@@ -301,12 +315,8 @@ fn collect_git_only_packages(
     // reconstruction inputs (repository, manifest, Cargo config) are fixed for this invocation.
     let mut reconstructed_workspaces = BTreeMap::new();
 
-    let mut unreleased_project_repo = GitRepo::open(
-        input
-            .local_manifest_dir()
-            .context("get local manifest dir")?,
-    )
-    .context("create unreleased repo for spinning worktrees")?;
+    let mut unreleased_project_repo =
+        GitRepo::open(repo_dir).context("create unreleased repo for spinning worktrees")?;
 
     for package in git_only_packages {
         if let Some(registry_package) = process_git_only_package(
@@ -393,6 +403,9 @@ pub fn root_repo_path(local_manifest: &Utf8Path) -> anyhow::Result<Utf8PathBuf> 
 }
 
 pub fn root_repo_path_from_manifest_dir(manifest_dir: &Utf8Path) -> anyhow::Result<Utf8PathBuf> {
+    if let Some(jj) = crate::jj::discover_jj_workspace(manifest_dir)? {
+        return Ok(jj.workspace_root);
+    }
     let root = git_cmd::git_in_dir(manifest_dir, &["rev-parse", "--show-toplevel"])?;
     Ok(Utf8PathBuf::from(root))
 }
@@ -417,7 +430,8 @@ pub struct UpdateResult {
     pub semver_check: SemverCheck,
     pub new_changelog_entry: Option<String>,
     /// The last released/published version from the registry.
-    /// This is set when the local version was already bumped (higher than registry version).
+    /// This is set when the local version was already bumped (higher than registry version)
+    /// or only differs from it in build metadata.
     /// Used to generate correct version transitions in PR body (e.g., "0.1.0 -> 0.2.0")
     /// instead of just showing "0.2.0" when `previous_version == next_version`.
     pub registry_version: Option<Version>,
@@ -582,9 +596,13 @@ mod tests {
             .unwrap();
         let metadata = cargo_utils::get_manifest_metadata(&manifest).unwrap();
         let request = super::UpdateRequest::new(metadata.clone()).unwrap();
-        let (packages, _workspaces) =
-            super::collect_git_only_packages(metadata.workspace_packages(), &request, false)
-                .unwrap();
+        let (packages, _workspaces) = super::collect_git_only_packages(
+            metadata.workspace_packages(),
+            repo.directory(),
+            &request,
+            false,
+        )
+        .unwrap();
         assert_eq!(packages["app"].package.dependencies[0].name, "dep");
     }
 
@@ -621,9 +639,13 @@ mod tests {
         // Keep the returned workspaces alive while inspecting paths in their worktrees.
         let metadata = cargo_utils::get_manifest_metadata(&root.path().join("Cargo.toml")).unwrap();
         let request = super::UpdateRequest::new(metadata.clone()).unwrap();
-        let (packages, workspaces) =
-            super::collect_git_only_packages(metadata.workspace_packages(), &request, true)
-                .unwrap();
+        let (packages, workspaces) = super::collect_git_only_packages(
+            metadata.workspace_packages(),
+            repo.directory(),
+            &request,
+            true,
+        )
+        .unwrap();
         // Both packages were released at the same commit, so one worktree serves both.
         assert_eq!(workspaces.len(), 1);
         let one = &packages["one"];

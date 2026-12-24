@@ -187,6 +187,7 @@ pub async fn release_pr(input: &ReleasePrRequest) -> anyhow::Result<Option<Relea
                 &unreleased_package_worktree_repo,
                 &opened_release_prs,
                 &base_branch,
+                &git_remote,
                 input,
             )
             .await?;
@@ -210,11 +211,13 @@ fn resolve_release_pr_target(
         return Ok((base_branch, git_remote));
     }
 
-    let mut original_repo = Repo::new(original_project_root)?;
-    if let Some(remote) = input.update_request.git_remote() {
-        original_repo = original_repo.with_remote(remote);
-        original_repo.ensure_remote_exists()?;
-    }
+    let original_repo = Repo::new(original_project_root)?;
+    let git_remote = if let Some(remote) = input.update_request.git_remote() {
+        crate::jj::ensure_repo_remote_exists(&original_repo, remote)?;
+        remote.to_string()
+    } else {
+        original_repo.original_remote().to_string()
+    };
 
     let base_branch = if let Some(branch) = input.base_branch() {
         branch.to_string()
@@ -225,10 +228,10 @@ fn resolve_release_pr_target(
         );
         original_repo.original_branch().to_string()
     };
-    let git_remote = original_repo.original_remote().to_string();
     Ok((base_branch, git_remote))
 }
 
+#[expect(clippy::too_many_arguments)]
 async fn open_or_update_release_pr(
     local_manifest: &Utf8Path,
     packages_to_update: &PackagesUpdate,
@@ -236,6 +239,7 @@ async fn open_or_update_release_pr(
     repo: &Repo,
     opened_release_prs: &[GitPr],
     base_branch: &str,
+    git_remote: &str,
     input: &ReleasePrRequest,
 ) -> anyhow::Result<ReleasePr> {
     // Close all release-plz prs, except one.
@@ -263,9 +267,17 @@ async fn open_or_update_release_pr(
     };
     let release_pr = match opened_release_prs.first() {
         Some(opened_pr) => {
-            handle_opened_pr(git_client, opened_pr, repo, &new_pr, &input.branch_prefix).await
+            handle_opened_pr(
+                git_client,
+                opened_pr,
+                repo,
+                git_remote,
+                &new_pr,
+                &input.branch_prefix,
+            )
+            .await
         }
-        None => create_pr(git_client, repo, &new_pr).await,
+        None => create_pr(git_client, repo, git_remote, &new_pr).await,
     }?;
     let release_pr = ReleasePr {
         releases: packages_to_update
@@ -285,6 +297,7 @@ async fn handle_opened_pr(
     git_client: &GitClient,
     opened_pr: &GitPr,
     repo: &Repo,
+    git_remote: &str,
     new_pr: &Pr,
     branch_prefix: &str,
 ) -> Result<ReleasePr, anyhow::Error> {
@@ -301,6 +314,7 @@ async fn handle_opened_pr(
             opened_pr,
             pr_commits.len(),
             repo,
+            git_remote,
             new_pr,
             branch_prefix,
         )
@@ -317,7 +331,7 @@ async fn handle_opened_pr(
                     .close_pr(opened_pr.number)
                     .await
                     .context("cannot close old release-plz prs")?;
-                create_pr(git_client, repo, new_pr).await?
+                create_pr(git_client, repo, git_remote, new_pr).await?
             }
         }
     } else {
@@ -330,16 +344,21 @@ async fn handle_opened_pr(
             .close_pr(opened_pr.number)
             .await
             .context("cannot close old release-plz prs")?;
-        create_pr(git_client, repo, new_pr).await?
+        create_pr(git_client, repo, git_remote, new_pr).await?
     })
 }
 
-async fn create_pr(git_client: &GitClient, repo: &Repo, pr: &Pr) -> anyhow::Result<ReleasePr> {
+async fn create_pr(
+    git_client: &GitClient,
+    repo: &Repo,
+    git_remote: &str,
+    pr: &Pr,
+) -> anyhow::Result<ReleasePr> {
     repo.checkout_new_branch(&pr.branch)?;
     if git_client.forge == ForgeType::Github {
         github_create_release_branch(git_client, repo, &pr.branch, &pr.title).await?;
     } else {
-        create_release_branch(repo, &pr.branch, &pr.title)?;
+        create_release_branch(repo, git_remote, &pr.branch, &pr.title)?;
     }
     debug!("changes committed to release branch {}", pr.branch);
 
@@ -352,6 +371,7 @@ async fn update_pr(
     opened_pr: &GitPr,
     commits_number: usize,
     repository: &Repo,
+    git_remote: &str,
     new_pr: &Pr,
     branch_prefix: &str,
 ) -> anyhow::Result<()> {
@@ -372,15 +392,20 @@ async fn update_pr(
         // See https://github.com/release-plz/release-plz/issues/2957
         github_force_push(git_client, opened_pr.branch(), &new_pr.title, repository).await?;
     } else {
-        update_pr_branch(commits_number, opened_pr, &new_pr.base_branch, repository).with_context(
-            || {
-                format!(
-                    "failed to update pr branch with changes from `{}` branch",
-                    new_pr.base_branch
-                )
-            },
-        )?;
-        force_push(opened_pr.branch(), &new_pr.title, repository)?;
+        update_pr_branch(
+            commits_number,
+            opened_pr,
+            &new_pr.base_branch,
+            git_remote,
+            repository,
+        )
+        .with_context(|| {
+            format!(
+                "failed to update pr branch with changes from `{}` branch",
+                new_pr.base_branch
+            )
+        })?;
+        force_push(opened_pr.branch(), &new_pr.title, git_remote, repository)?;
     }
     let pr_edit = {
         let mut pr_edit = PrEdit::new();
@@ -410,12 +435,20 @@ fn update_pr_branch(
     commits_number: usize,
     opened_pr: &GitPr,
     base_branch: &str,
+    git_remote: &str,
     repository: &Repo,
 ) -> anyhow::Result<()> {
     // save local work
     repository.git(&["stash", "--include-untracked"])?;
 
-    reset_branch(opened_pr, commits_number, base_branch, repository).inspect_err(|_e| {
+    reset_branch(
+        opened_pr,
+        commits_number,
+        base_branch,
+        git_remote,
+        repository,
+    )
+    .inspect_err(|_e| {
         // restore local work
         if let Err(e) = repository.stash_pop() {
             tracing::error!("cannot restore local work: {:?}", e);
@@ -429,17 +462,22 @@ fn reset_branch(
     pr: &GitPr,
     commits_number: usize,
     base_branch: &str,
+    git_remote: &str,
     repository: &Repo,
 ) -> anyhow::Result<()> {
     if repository.checkout(pr.branch()).is_err() {
-        repository.fetch(pr.branch())?;
+        repository
+            .git(&["fetch", git_remote, pr.branch()])
+            .with_context(|| format!("failed to fetch {} from {git_remote}", pr.branch()))?;
         repository.git(&["checkout", "-B", pr.branch(), "FETCH_HEAD"])?;
     }
 
     let head = format!("HEAD~{commits_number}");
     repository.git(&["reset", "--hard", &head])?;
 
-    repository.fetch(base_branch)?;
+    repository
+        .git(&["fetch", git_remote, base_branch])
+        .with_context(|| format!("failed to fetch {base_branch} from {git_remote}"))?;
 
     // Update PR branch with latest changes from the default branch.
     if let Err(e) = repository.git(&["rebase", "FETCH_HEAD"]) {
@@ -451,9 +489,16 @@ fn reset_branch(
     Ok(())
 }
 
-fn force_push(branch: &str, commit_message: &str, repository: &Repo) -> anyhow::Result<()> {
+fn force_push(
+    branch: &str,
+    commit_message: &str,
+    git_remote: &str,
+    repository: &Repo,
+) -> anyhow::Result<()> {
     add_changes_and_commit(repository, commit_message)?;
-    repository.force_push(branch)?;
+    repository
+        .git(&["push", git_remote, branch, "--force-with-lease"])
+        .with_context(|| format!("failed to force-push {branch} to {git_remote}"))?;
     Ok(())
 }
 
@@ -499,11 +544,14 @@ async fn github_force_push(
 
 fn create_release_branch(
     repository: &Repo,
+    git_remote: &str,
     release_branch: &str,
     commit_message: &str,
 ) -> anyhow::Result<()> {
     add_changes_and_commit(repository, commit_message)?;
-    repository.push(release_branch)?;
+    repository
+        .git(&["push", git_remote, release_branch])
+        .with_context(|| format!("failed to push {release_branch} to {git_remote}"))?;
     Ok(())
 }
 
@@ -752,6 +800,7 @@ mod tests {
             &github_client(&server),
             &opened_pr,
             &repo,
+            repo.original_remote(),
             &new_pr,
             DEFAULT_BRANCH_PREFIX,
         )
@@ -848,6 +897,7 @@ mod tests {
             &opened_pr,
             1,
             &repo,
+            repo.original_remote(),
             &new_pr,
             DEFAULT_BRANCH_PREFIX,
         )

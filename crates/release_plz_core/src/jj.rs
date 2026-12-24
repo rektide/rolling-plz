@@ -439,6 +439,23 @@ impl JjWorkspace {
     }
 }
 
+/// Read `remote.<remote>.url` from a `git_cmd::Repo`.
+pub(crate) fn repo_remote_url(repo: &git_cmd::Repo, remote: &str) -> anyhow::Result<String> {
+    let param = format!("remote.{remote}.url");
+    repo.git(&["config", "--get", &param]).with_context(|| {
+        format!(
+            "git remote `{remote}` not found in repository `{}`",
+            repo.directory()
+        )
+    })
+}
+
+/// Verify that `remote` exists in `repo`'s Git configuration.
+pub(crate) fn ensure_repo_remote_exists(repo: &git_cmd::Repo, remote: &str) -> anyhow::Result<()> {
+    drop(repo_remote_url(repo, remote)?);
+    Ok(())
+}
+
 /// Resolve the repository's remote URL from either a jj workspace or a plain Git repository,
 /// honoring an optional explicit remote name.
 pub fn repo_url_from_dir(dir: &Utf8Path, explicit_remote: Option<&str>) -> anyhow::Result<RepoUrl> {
@@ -449,10 +466,10 @@ pub fn repo_url_from_dir(dir: &Utf8Path, explicit_remote: Option<&str>) -> anyho
         return RepoUrl::new(&url);
     }
 
-    let mut repo = git_cmd::Repo::new(dir)?;
+    let repo = git_cmd::Repo::new(dir)?;
     if let Some(remote) = explicit_remote {
-        repo = repo.with_remote(remote);
-        repo.ensure_remote_exists()?;
+        let url = repo_remote_url(&repo, remote)?;
+        return RepoUrl::new(&url);
     }
     RepoUrl::from_repo(&repo)
 }

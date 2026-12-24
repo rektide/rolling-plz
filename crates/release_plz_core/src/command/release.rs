@@ -602,15 +602,24 @@ pub async fn release(input: &ReleaseRequest) -> anyhow::Result<Option<Release>> 
             original_root: project.root(),
             isolated_root: repo.directory(),
         };
-        return release_packages(input, &project, repo, &git_client, Some(publish_relocation))
-            .await;
+        return release_packages(
+            input,
+            &project,
+            repo,
+            &temp_repo.remote,
+            &git_client,
+            Some(publish_relocation),
+        )
+        .await;
     }
 
-    let mut repo = Repo::new(&input.metadata.workspace_root)?;
-    if let Some(remote) = input.git_remote() {
-        repo = repo.with_remote(remote);
-        repo.ensure_remote_exists()?;
-    }
+    let repo = Repo::new(&input.metadata.workspace_root)?;
+    let git_remote = if let Some(remote) = input.git_remote() {
+        crate::jj::ensure_repo_remote_exists(&repo, remote)?;
+        remote.to_string()
+    } else {
+        repo.original_remote().to_string()
+    };
     let should_release = should_release(input, &repo, &git_client).await?;
     debug!("should release: {should_release:?}");
 
@@ -635,7 +644,7 @@ pub async fn release(input: &ReleaseRequest) -> anyhow::Result<Option<Release>> 
     }
 
     // Don't return the error immediately because we want to go back to the previous commit if needed
-    let release = release_packages(input, &project, &repo, &git_client, None).await;
+    let release = release_packages(input, &project, &repo, &git_remote, &git_client, None).await;
 
     // Go back to the previous commit so that the user finds
     // the repository in the same commit they launched release-plz.
@@ -673,6 +682,7 @@ async fn release_packages(
     input: &ReleaseRequest,
     project: &Project,
     repo: &Repo,
+    git_remote: &str,
     git_client: &GitClient,
     relocation: Option<PublishRelocation<'_>>,
 ) -> anyhow::Result<Option<Release>> {
@@ -689,6 +699,7 @@ async fn release_packages(
     let mut package_releases: Vec<PackageRelease> = vec![];
     let mut context = ReleaseContext {
         git_client,
+        git_remote,
         pr_authors: HashMap::new(),
         trusted_publishing_client: None,
         relocation,
@@ -714,6 +725,8 @@ async fn release_packages(
 /// State shared by packages within a single release invocation.
 struct ReleaseContext<'a> {
     git_client: &'a GitClient,
+    /// Selected Git remote name (used when pushing locally signed tags).
+    git_remote: &'a str,
     /// PR author usernames by PR number.
     pr_authors: HashMap<u64, String>,
     /// The same trusted publishing token can be used for all packages.
@@ -1114,7 +1127,13 @@ async fn create_git_tag_and_release(
         // If tag signing is enabled, create the tag locally instead of using the API
         if should_sign_tags {
             repo.tag(release_info.git_tag, &message)?;
-            repo.push(release_info.git_tag)?;
+            repo.git(&["push", context.git_remote, release_info.git_tag])
+                .with_context(|| {
+                    format!(
+                        "failed to push tag `{}` to remote `{}`",
+                        release_info.git_tag, context.git_remote
+                    )
+                })?;
         } else {
             let sha = repo.current_commit_hash()?;
             context

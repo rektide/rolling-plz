@@ -3,11 +3,13 @@ type: DesignInquiry
 title: Jujutsu (jj) workspace support in rolling-plz
 description: Problem statement, Git-assumption audit, and incremental design paths for running rolling-plz in Jujutsu workspaces.
 resource: /design/jj/support.md
-status: draft
+status: implemented
+updated: { at: 2026-12-24, by: "model:google/gemini-neon#high" }
 generated: { at: 2026-12-23, by: "model:google/gemini-neon#high" }
 sources:
   - { resource: "agy://8cc2be32-8d72-4ed4-94be-9f342d519e93", title: "Requested Jujutsu support inquiry and technical conundrum write-up" }
   - { resource: "agy://b69fbb67-fe50-4b71-b77a-8a9a7259cf18", title: "Audited rolling-plz VCS assumptions and drafted design inquiry" }
+  - { resource: "agy://9483bdb2-f33d-4a1c-b4a7-91e5cfa01273", title: "Implemented Tier 1 stub-git guard, Tier 2 Git-backed jj bridge, floating-@ bookmark PR inference, and fork git_remote support" }
   - { resource: /README.md, title: "rolling-plz overview and rolling version group workflow" }
   - { resource: /PUBLISHING.md, title: "Fork publishing procedure using jj tags" }
   - { resource: /crates/git_cmd/src/lib.rs, title: "Shell-out Git wrapper and rev-list, status, tag, and branch commands" }
@@ -30,7 +32,7 @@ sources:
 This document requests Jujutsu (`jj`) workspace support in `rolling-plz`, explains why `jj` workspaces collide structurally with `rolling-plz`'s Git-only assumptions, audits the exact VCS operations `rolling-plz` performs today, and outlines incremental design paths from defensive diagnostics to first-class VCS abstraction.
 
 > [!NOTE]
-> The design tiers and open questions below are **design inquiry and proposals**, not accepted commitments or an implementation plan.
+> **Implementation update (2026-12-24):** Tier 1 (stub-`.git` validation using `--git-common-dir` so worktree-colocated secondary workspaces remain supported) and Tier 2 (Git-backed `jj` bridge via `.jj/repo` → `store/git_target` / `jj git root`, `jj tag list` native tag syncing, isolated `git_only` worktrees, floating empty `@` bookmark inference for `release-pr`, and `--git-remote` / `git_remote` + `--base-branch` / `pr_base_branch`) are now implemented in `crates/release_plz_core/src/jj.rs`, `copy_dir.rs`, `tmp_repo.rs`, and verified by `crates/release_plz/tests/all/jj.rs`. Tier 3 (native non-Git `jj` backend) remains open future work.
 
 ## Why this matters
 

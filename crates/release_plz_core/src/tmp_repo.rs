@@ -9,7 +9,7 @@ use crate::{
     },
     copy_to_temp_dir,
     fs_utils::Utf8TempDir,
-    jj::{JjTipState, JjWorkspace, discover_jj_workspace},
+    jj::{JjTipState, JjWorkspace, discover_jj_workspace, ensure_repo_remote_exists},
     new_project_root,
 };
 
@@ -18,6 +18,9 @@ pub struct TempRepo {
     // temporary directory that will be deleted in the `Drop` method
     _temp_dir: Utf8TempDir,
     pub repo: Repo,
+    /// Selected Git remote name (explicit `--git-remote` / `git_remote`, tracked jj bookmark
+    /// remote, or Git's upstream remote / `origin`).
+    pub remote: String,
     /// Present when this temporary repository was created from a Jujutsu workspace.
     pub jj: Option<TempJjMetadata>,
 }
@@ -30,9 +33,12 @@ pub struct TempJjMetadata {
 
 impl TempRepo {
     pub fn new(temp_dir: Utf8TempDir, directory: impl AsRef<Utf8Path>) -> anyhow::Result<Self> {
+        let repo = Repo::new(directory)?;
+        let remote = repo.original_remote().to_string();
         Ok(Self {
             _temp_dir: temp_dir,
-            repo: Repo::new(directory)?,
+            repo,
+            remote,
             jj: None,
         })
     }
@@ -104,14 +110,14 @@ impl TempRepo {
             }
             sync_jj_tags_into_git_dir(&tmp_root.join(".git"), &tags)?;
 
-            let mut repo = Repo::new(tmp_root)?;
-            repo = repo.with_remote(remote);
+            let repo = Repo::new(tmp_root)?;
             if explicit_remote.is_some() {
-                repo.ensure_remote_exists()?;
+                ensure_repo_remote_exists(&repo, &remote)?;
             }
             return Ok(Self {
                 _temp_dir: tmp_parent,
                 repo,
+                remote,
                 jj: Some(TempJjMetadata { workspace: jj, tip }),
             });
         }
@@ -125,14 +131,17 @@ impl TempRepo {
                 })?;
         }
 
-        let mut repo = Repo::new(tmp_root)?;
-        if let Some(remote) = explicit_remote {
-            repo = repo.with_remote(remote);
-            repo.ensure_remote_exists()?;
-        }
+        let repo = Repo::new(tmp_root)?;
+        let remote = if let Some(remote) = explicit_remote {
+            ensure_repo_remote_exists(&repo, remote)?;
+            remote.to_string()
+        } else {
+            repo.original_remote().to_string()
+        };
         Ok(Self {
             _temp_dir: tmp_parent,
             repo,
+            remote,
             jj: None,
         })
     }

@@ -50,7 +50,8 @@ would prevent a crate from skipping a release. To group only some crates, set
 `rolling_version_group` on their `[[package]]` entries instead. Use a different
 name for each independent release sequence.
 
-Commit your configuration, then run these commands from a clean Git checkout:
+Commit your configuration, then run these commands from a clean Git checkout or
+Jujutsu (`jj`) workspace:
 
 ```sh
 rolling-plz update
@@ -77,8 +78,15 @@ first, then the corresponding `release-plz` names. Use `--config PATH` to select
 
 - Use `rolling_version_group` for a shared sequence with selective publishing, or
   `version_group` for lockstep releases. A crate cannot use both.
+- **Jujutsu (`jj`) workspaces:** works in both colocated and non-colocated `jj`
+  workspaces (including secondary `jj workspace add` checkouts) without mutating
+  the parent `.git` directory. Tags created with `jj tag set` are read natively,
+  `release-pr` infers the base branch from a bookmark under an empty `@`, and
+  `--git-remote` / `[workspace] git_remote` (plus `--base-branch` / `pr_base_branch`)
+  support releasing from fork remotes other than `origin`.
 - See the [rolling group configuration](https://github.com/rektide/rolling-plz/blob/main/website/docs/config.md#the-rolling_version_group-field)
-  for dependency rules and examples.
+  and [Jujutsu workspace guide](https://github.com/rektide/rolling-plz/blob/main/website/docs/usage/release.md#detached-head-and-jujutsu-jj)
+  for rules and examples.
 - The [upstream documentation](https://release-plz.dev/) covers shared features such as
   Conventional Commits, `cargo-semver-checks` and changelog templates. Use the `rolling-plz`
   binary for rolling groups.

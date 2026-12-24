@@ -34,3 +34,12 @@ async fn preview() -> anyhow::Result<()> {
 Each participating crate must declare its own version in `Cargo.toml`. Use
 `UpdateRequest::with_package_config` to group selected crates instead.
 Call `update(&request).await` to write the manifest, lockfile and changelog changes.
+
+## Jujutsu (`jj`) workspaces and fork remotes
+
+`rolling-plz-core` supports both colocated and non-colocated Jujutsu (`jj`)
+workspaces (including secondary `jj workspace add` checkouts backed by a parent
+`.git` or `.jj/repo/store/git`) without mutating the parent Git repository.
+Use `UpdateRequest::with_git_remote`, `ReleaseRequest::with_git_remote`, and
+`ReleasePrRequest::with_base_branch` to target fork remotes and explicit PR base
+branches programmatically.

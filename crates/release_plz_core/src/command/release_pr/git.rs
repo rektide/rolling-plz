@@ -1,5 +1,5 @@
 use anyhow::Context;
-use cargo_metadata::semver::Version;
+use cargo_metadata::{camino::Utf8Path, semver::Version};
 use git2::{Oid, Repository, Worktree, WorktreePruneOptions};
 use regex::Regex;
 use std::path::Path;
@@ -21,11 +21,16 @@ impl GitRepo {
         Ok(Self { repo })
     }
 
-    /// Create a worktree at a random path in a temporary directory
-    pub fn temp_worktree(
+    /// Create a worktree at a random path in a temporary directory, optionally
+    /// nested under `original_root`'s ancestor directory names up to `depth` so
+    /// out-of-repo relative paths (`../`, `../../`, etc.) stay inside the
+    /// temporary directory.
+    pub fn temp_worktree_nested(
         &mut self,
         path_suffix: Option<&str>,
         name: &str,
+        original_root: Option<&Utf8Path>,
+        depth: usize,
     ) -> anyhow::Result<GitWorkTree> {
         // Use tempfile::Builder to generate a unique path (prevents timestamp collisions)
         let suffix = path_suffix.unwrap_or("worktree");
@@ -42,9 +47,20 @@ impl GitRepo {
             .context("get temporary worktree directory name")?;
         let unique_name = format!("{name}-{random_suffix}");
 
-        // Append "worktree" to get a path that doesn't exist yet (git worktree will create it)
+        // Append a directory name that doesn't exist yet (git worktree will create it).
+        // Match `original_root`'s directory name when known so self-referential sibling
+        // paths (`../<repo>/...`) resolve back to this worktree.
         let temp_base = to_utf8_path(temp_dir.path())?;
-        let path = temp_base.join("worktree");
+        let (parent_dir, dir_name) = match original_root {
+            Some(orig_root) => {
+                let parent =
+                    crate::external_paths::prepare_checkout_parent(temp_base, orig_root, depth)?;
+                let dir_name = orig_root.file_name().unwrap_or("worktree");
+                (parent, dir_name)
+            }
+            None => (temp_base.to_path_buf(), "worktree"),
+        };
+        let path = parent_dir.join(dir_name);
         let path_std = path.as_std_path();
 
         debug!("Creating worktree called {unique_name} at {path}");
@@ -54,7 +70,7 @@ impl GitRepo {
             .with_context(|| format!("create worktree at {path}"))?;
         Ok(GitWorkTree {
             worktree: wt,
-            _tmp_dir_handle: temp_dir,
+            tmp_dir_handle: temp_dir,
         })
     }
 
@@ -184,7 +200,7 @@ impl GitRepo {
 /// <https://doc.rust-lang.org/reference/destructors.html>
 pub struct GitWorkTree {
     worktree: Worktree,
-    _tmp_dir_handle: TempDir,
+    tmp_dir_handle: TempDir,
 }
 
 // NOTE: We attempt to clean up resources on drop just so we don't forget to do so. Failing to
@@ -250,5 +266,9 @@ impl Drop for GitWorkTree {
 impl GitWorkTree {
     pub fn path(&self) -> &Path {
         self.worktree.path()
+    }
+
+    pub fn temp_base(&self) -> anyhow::Result<&Utf8Path> {
+        to_utf8_path(self.tmp_dir_handle.path())
     }
 }

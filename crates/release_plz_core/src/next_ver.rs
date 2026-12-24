@@ -1,4 +1,5 @@
 use crate::command::git::{GitRepo, GitWorkTree};
+use crate::external_paths::{self, ExternalPathPlan};
 use crate::registry_packages::{PackagesCollection, RegistryPackage, ReleasedWorkspace};
 use crate::release_regex;
 use crate::tera::default_tag_name_template;
@@ -69,13 +70,23 @@ impl ReleaseMetadataBuilder for UpdateRequest {
 /// doesn't actually matter, because the repo will become invalid when the worktree drops. But we
 /// typically want to drop the repo first just to avoid the possibility of someone using an invalid
 /// repo.
+#[cfg(test)]
 fn get_temp_worktree_and_repo(
     original_repo: &mut GitRepo,
     package_name: &str,
 ) -> anyhow::Result<(GitRepo, GitWorkTree)> {
+    get_temp_worktree_and_repo_nested(original_repo, package_name, None, 1)
+}
+
+fn get_temp_worktree_and_repo_nested(
+    original_repo: &mut GitRepo,
+    package_name: &str,
+    original_root: Option<&Utf8Path>,
+    depth: usize,
+) -> anyhow::Result<(GitRepo, GitWorkTree)> {
     // make a worktree for the package
     let worktree = original_repo
-        .temp_worktree(Some(package_name), package_name)
+        .temp_worktree_nested(Some(package_name), package_name, original_root, depth)
         .context("build worktree for package")?;
 
     // create repo at new worktree
@@ -86,19 +97,86 @@ fn get_temp_worktree_and_repo(
     Ok((repo, worktree))
 }
 
+/// Check out `release_commit` into a temporary worktree and materialize symlinks
+/// beside the worktree for any out-of-repo relative path dependencies (direct or
+/// transitive) resolved relative to `original_repo_dir`.
+fn checkout_reconstructed_worktree(
+    unreleased_project_repo: &mut GitRepo,
+    package_name: &str,
+    release_commit: &str,
+    original_repo_dir: &Utf8Path,
+    manifest_rel_dir: Option<&Utf8Path>,
+) -> anyhow::Result<GitWorkTree> {
+    let (mut repo, worktree) = get_temp_worktree_and_repo_nested(
+        unreleased_project_repo,
+        package_name,
+        Some(original_repo_dir),
+        1,
+    )
+    .context("get worktree and repo for package")?;
+
+    repo.checkout_commit(release_commit)
+        .context("checkout release commit for package")?;
+
+    let plan = ExternalPathPlan::discover(
+        to_utf8_path(worktree.path())?,
+        original_repo_dir,
+        manifest_rel_dir,
+    );
+    let required_depth = plan.required_depth(original_repo_dir);
+
+    let worktree = if required_depth > 1 {
+        // Drop the initial shallow worktree before creating a nested one deep enough
+        // to host multi-level `../../` parent links inside the temporary directory.
+        drop(repo);
+        drop(worktree);
+        let (mut nested_repo, nested_worktree) = get_temp_worktree_and_repo_nested(
+            unreleased_project_repo,
+            package_name,
+            Some(original_repo_dir),
+            required_depth,
+        )
+        .context("get nested worktree and repo for package")?;
+        nested_repo
+            .checkout_commit(release_commit)
+            .context("checkout release commit for package")?;
+        drop(nested_repo);
+        nested_worktree
+    } else {
+        drop(repo);
+        worktree
+    };
+
+    plan.materialize(to_utf8_path(worktree.path())?, worktree.temp_base()?);
+    Ok(worktree)
+}
+
 struct ReconstructedWorkspace {
     /// Kept alive because the metadata paths point into the worktree, which is
     /// cleaned up on drop.
-    _worktree: GitWorkTree,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "kept alive to preserve the worktree until drop")
+    )]
+    worktree: GitWorkTree,
     released: Arc<ReleasedWorkspace>,
 }
 
 impl ReconstructedWorkspace {
-    fn new(worktree: GitWorkTree, commit: String) -> anyhow::Result<Self> {
-        let manifest = to_utf8_path(worktree.path())?.join("Cargo.toml");
+    fn new(
+        worktree: GitWorkTree,
+        commit: String,
+        manifest_rel_dir: Option<&Utf8Path>,
+    ) -> anyhow::Result<Self> {
+        let worktree_root = to_utf8_path(worktree.path())?;
+        let manifest_dir = match manifest_rel_dir {
+            Some(rel) if !rel.as_str().is_empty() => worktree_root.join(rel),
+            _ => worktree_root.to_path_buf(),
+        };
+        let manifest = manifest_dir.join("Cargo.toml");
         // Cargo discovers configuration from its working directory, not --manifest-path.
         let metadata = cargo_utils::cargo_metadata_command()
-            .current_dir(worktree.path())
+            .current_dir(&manifest_dir)
             .no_deps()
             .manifest_path(&manifest)
             .exec()
@@ -106,7 +184,7 @@ impl ReconstructedWorkspace {
         // Snapshot the committed lockfile before any other cargo command runs in the worktree.
         let released = ReleasedWorkspace::new(metadata, commit)?;
         Ok(Self {
-            _worktree: worktree,
+            worktree,
             released: Arc::new(released),
         })
     }
@@ -124,6 +202,8 @@ impl ReconstructedWorkspace {
 fn process_git_only_package(
     package: &Package,
     unreleased_project_repo: &mut GitRepo,
+    original_repo_dir: &Utf8Path,
+    manifest_rel_dir: Option<&Utf8Path>,
     input: &UpdateRequest,
     is_multi_package: bool,
     reconstructed_workspaces: &mut BTreeMap<String, ReconstructedWorkspace>,
@@ -171,12 +251,13 @@ fn process_git_only_package(
             entry.into_mut()
         }
         Entry::Vacant(entry) => {
-            let (mut repo, worktree) =
-                get_temp_worktree_and_repo(unreleased_project_repo, &package.name)
-                    .context("get worktree and repo for package")?;
-
-            repo.checkout_commit(&release_commit)
-                .context("checkout release commit for package")?;
+            let worktree = checkout_reconstructed_worktree(
+                unreleased_project_repo,
+                &package.name,
+                &release_commit,
+                original_repo_dir,
+                manifest_rel_dir,
+            )?;
 
             // Keep the original manifests and path dependencies. Creating archives would
             // require registry versions even for dependencies that will never be published.
@@ -184,6 +265,7 @@ fn process_git_only_package(
             entry.insert(ReconstructedWorkspace::new(
                 worktree,
                 release_commit.clone(),
+                manifest_rel_dir,
             )?)
         }
     };
@@ -225,11 +307,20 @@ pub async fn next_versions(input: &UpdateRequest) -> anyhow::Result<(PackagesUpd
 
     let is_multi_package = local_project.contains_multiple_releasable_packages();
 
+    // Resolve the real repository root on disk (which differs from `local_project.root()`
+    // when `release-pr` runs `update` inside an intermediate temporary copy) so out-of-repo
+    // relative path dependencies always resolve against the user's real checkout.
+    let real_project_root =
+        root_repo_path_from_manifest_dir(&input.cargo_metadata().workspace_root)
+            .unwrap_or_else(|_| local_project.root().to_path_buf());
+    let manifest_rel_dir =
+        external_paths::manifest_relative_dir(local_project.root(), local_project.manifest_dir());
+
     // Create a temporary isolated repository for git operations before any git_only
     // reconstruction so that worktrees and tag reads never touch the user's real repo
     // and work seamlessly for non-colocated jj workspaces.
     let repository = local_project
-        .get_repo_with_remote(input.git_remote())
+        .get_repo_with_remote_and_origin(input.git_remote(), &real_project_root)
         .context("failed to determine local project repository")?;
 
     // Process git_only packages (version determined from git tags).
@@ -237,6 +328,8 @@ pub async fn next_versions(input: &UpdateRequest) -> anyhow::Result<(PackagesUpd
     let (mut all_packages, _worktrees) = collect_git_only_packages(
         git_only_packages,
         repository.repo.directory(),
+        &real_project_root,
+        manifest_rel_dir.as_deref(),
         input,
         is_multi_package,
     )?;
@@ -279,7 +372,7 @@ pub async fn next_versions(input: &UpdateRequest) -> anyhow::Result<(PackagesUpd
     }
 
     let packages_to_update = updater
-        .packages_to_update(&release_packages, &repository.repo, input.local_manifest())
+        .packages_to_update(&release_packages, &repository, input.local_manifest())
         .await?;
     Ok((packages_to_update, repository))
 }
@@ -292,6 +385,8 @@ pub async fn next_versions(input: &UpdateRequest) -> anyhow::Result<(PackagesUpd
 fn collect_git_only_packages(
     git_only_packages: Vec<&Package>,
     repo_dir: &Utf8Path,
+    original_repo_dir: &Utf8Path,
+    manifest_rel_dir: Option<&Utf8Path>,
     input: &UpdateRequest,
     is_multi_package: bool,
 ) -> anyhow::Result<(
@@ -322,6 +417,8 @@ fn collect_git_only_packages(
         if let Some(registry_package) = process_git_only_package(
             package,
             &mut unreleased_project_repo,
+            original_repo_dir,
+            manifest_rel_dir,
             input,
             is_multi_package,
             &mut reconstructed_workspaces,
@@ -535,6 +632,8 @@ fn canonicalized_path(dependency: &dyn TableLike, package_dir: &Utf8Path) -> Opt
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use crate::test_utils::{package_manifest, write_package};
     use fake_package::FakePackage;
 
@@ -599,6 +698,8 @@ mod tests {
         let (packages, _workspaces) = super::collect_git_only_packages(
             metadata.workspace_packages(),
             repo.directory(),
+            repo.directory(),
+            None,
             &request,
             false,
         )
@@ -642,6 +743,8 @@ mod tests {
         let (packages, workspaces) = super::collect_git_only_packages(
             metadata.workspace_packages(),
             repo.directory(),
+            repo.directory(),
+            None,
             &request,
             true,
         )
@@ -692,7 +795,7 @@ exclude = ["excluded.txt"]
         let mut original = super::GitRepo::open(root.path()).unwrap();
         let (_repo, worktree) =
             super::get_temp_worktree_and_repo(&mut original, "non-verifiable").unwrap();
-        let workspace = super::ReconstructedWorkspace::new(worktree, "HEAD".into()).unwrap();
+        let workspace = super::ReconstructedWorkspace::new(worktree, "HEAD".into(), None).unwrap();
         let package = workspace.package("non-verifiable").unwrap();
         let package_dir = package.manifest_path.parent().unwrap();
 
@@ -756,5 +859,278 @@ exclude = ["excluded.txt"]
                 .target(),
             Some(initial_commit)
         );
+    }
+
+    #[tokio::test]
+    async fn git_only_update_resolves_direct_and_transitive_sibling_path_deps() {
+        let root = crate::fs_utils::Utf8TempDir::new().unwrap();
+        let src = root.path().join("src");
+        let app_repo = src.join("app-repo");
+        let direct_dep = src.join("direct-sibling");
+        let mid_ws = src.join("mid-workspace");
+        let transitive_ws = src.join("transitive-workspace");
+
+        // Direct sibling crate.
+        write_package(&direct_dep, "direct-sibling", "0.1.0", "");
+        fs_err::write(
+            direct_dep.join("src/lib.rs"),
+            "pub fn direct() -> u32 { 1 }\n",
+        )
+        .unwrap();
+
+        // Transitive sibling workspace referenced by `mid-workspace`'s backend member.
+        fs_err::create_dir_all(&transitive_ws).unwrap();
+        fs_err::write(
+            transitive_ws.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"crates/leaf-*\"]\nresolver = \"3\"\n",
+        )
+        .unwrap();
+        write_package(
+            &transitive_ws.join("crates/leaf-core"),
+            "leaf-core",
+            "0.1.0",
+            "",
+        );
+        fs_err::write(
+            transitive_ws.join("crates/leaf-core/src/lib.rs"),
+            "pub fn leaf() -> u32 { 2 }\n",
+        )
+        .unwrap();
+
+        // Intermediate sibling workspace whose `interface/api` is consumed by `app-repo`
+        // and whose `backend/driver` path-depends on `../../../transitive-workspace/crates/leaf-core`.
+        fs_err::create_dir_all(&mid_ws).unwrap();
+        fs_err::write(
+            mid_ws.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"interface/*\", \"backend/*\"]\nresolver = \"3\"\n",
+        )
+        .unwrap();
+        write_package(&mid_ws.join("interface/api"), "mid-api", "0.1.0", "");
+        write_package(
+            &mid_ws.join("backend/driver"),
+            "mid-driver",
+            "0.1.0",
+            "[dependencies]\nleaf-core = { path = \"../../../transitive-workspace/crates/leaf-core\" }\n",
+        );
+
+        // Main git_only rolling workspace with three crates:
+        // `independent`, `core-lib` (uses sibling deps), and `cli` (depends on `core-lib`).
+        fs_err::create_dir_all(&app_repo).unwrap();
+        let repo = git_cmd::Repo::init(&app_repo);
+        fs_err::write(
+            app_repo.join("Cargo.toml"),
+            r#"[workspace]
+members = ["independent", "core-lib", "cli"]
+resolver = "3"
+
+[workspace.dependencies]
+direct-sibling = { path = "../direct-sibling", version = "0.1.0" }
+mid-api = { path = "../mid-workspace/interface/api", version = "0.1.0" }
+core-lib = { path = "core-lib", version = "=0.1.0" }
+"#,
+        )
+        .unwrap();
+        write_package(&app_repo.join("independent"), "independent", "0.1.0", "");
+        write_package(
+            &app_repo.join("core-lib"),
+            "core-lib",
+            "0.1.0",
+            "[dependencies]\ndirect-sibling.workspace = true\nmid-api.workspace = true\n",
+        );
+        write_package(
+            &app_repo.join("cli"),
+            "cli",
+            "0.1.0",
+            "[dependencies]\ncore-lib.workspace = true\n",
+        );
+        crate::test_utils::generate_lockfile(&app_repo);
+
+        repo.add_all_and_commit("feat: initial release").unwrap();
+        for name in ["independent", "core-lib", "cli"] {
+            repo.tag(&format!("{name}-v0.1.0"), "initial release")
+                .unwrap();
+        }
+
+        let make_request = || {
+            let metadata =
+                cargo_utils::get_manifest_metadata(&app_repo.join("Cargo.toml")).unwrap();
+            let config = crate::UpdateConfig {
+                git_only: Some(true),
+                semver_check: false,
+                ..Default::default()
+            }
+            .with_rolling_version_group("app");
+            super::UpdateRequest::new(metadata)
+                .unwrap()
+                .with_default_package_config(config)
+        };
+
+        // 1. Direct reconstruction produces zero false diffs and cleans up safely on drop.
+        let req = make_request();
+        let (reconstructed_pkgs, workspaces) = super::collect_git_only_packages(
+            req.cargo_metadata().workspace_packages(),
+            repo.directory(),
+            repo.directory(),
+            None,
+            &req,
+            true,
+        )
+        .unwrap();
+        assert_eq!(workspaces.len(), 1);
+        let worktree_temp_base = workspaces[0].worktree.temp_base().unwrap().to_path_buf();
+        for name in ["independent", "core-lib", "cli"] {
+            let released_dir = reconstructed_pkgs[name]
+                .package
+                .manifest_path
+                .parent()
+                .unwrap();
+            assert!(
+                crate::are_packages_equal(&app_repo.join(name), released_dir).unwrap(),
+                "unchanged package `{name}` must compare equal with zero false diffs"
+            );
+        }
+        drop(reconstructed_pkgs);
+        drop(workspaces);
+        assert!(
+            !worktree_temp_base.exists(),
+            "dropping reconstructed workspace must remove temp dir"
+        );
+        // Real sibling and transitive directories must remain completely intact.
+        assert_eq!(
+            fs_err::read_to_string(direct_dep.join("src/lib.rs")).unwrap(),
+            "pub fn direct() -> u32 { 1 }\n"
+        );
+        assert!(mid_ws.join("backend/driver/Cargo.toml").is_file());
+        assert_eq!(
+            fs_err::read_to_string(transitive_ws.join("crates/leaf-core/src/lib.rs")).unwrap(),
+            "pub fn leaf() -> u32 { 2 }\n"
+        );
+
+        // 2. No-op when unchanged: `next_versions` returns zero updates.
+        let req = make_request();
+        let (updates, temp_repo) = super::next_versions(&req).await.unwrap();
+        assert!(
+            updates.updates().is_empty(),
+            "expected no-op update, got: {:?}",
+            updates
+                .updates()
+                .iter()
+                .map(|(p, u)| (&p.name, &u.version))
+                .collect::<Vec<_>>()
+        );
+        let temp_repo_dir = temp_repo.repo.directory().to_path_buf();
+        drop(temp_repo);
+        assert!(!temp_repo_dir.exists());
+
+        // 3. Selective rolling bump when `core-lib` changes: `core-lib` and dependent `cli`
+        //    bump to 0.1.1 while `independent` remains at 0.1.0.
+        fs_err::write(
+            app_repo.join("core-lib/src/lib.rs"),
+            "pub fn core() -> u32 { 42 }\n",
+        )
+        .unwrap();
+        repo.add_all_and_commit("fix: update core-lib").unwrap();
+
+        let req = make_request();
+        let (updates, temp_repo) = crate::update(&req).await.unwrap();
+        drop(temp_repo);
+
+        let bumped_versions: BTreeMap<String, String> = updates
+            .updates()
+            .iter()
+            .map(|(p, u)| (p.name.to_string(), u.version.to_string()))
+            .collect();
+        assert_eq!(
+            bumped_versions,
+            BTreeMap::from([
+                ("cli".to_owned(), "0.1.1".to_owned()),
+                ("core-lib".to_owned(), "0.1.1".to_owned()),
+            ])
+        );
+        let refreshed = cargo_utils::get_manifest_metadata(&app_repo.join("Cargo.toml")).unwrap();
+        let versions: BTreeMap<String, String> = refreshed
+            .workspace_packages()
+            .into_iter()
+            .map(|p| (p.name.to_string(), p.version.to_string()))
+            .collect();
+        assert_eq!(
+            versions,
+            BTreeMap::from([
+                ("cli".to_owned(), "0.1.1".to_owned()),
+                ("core-lib".to_owned(), "0.1.1".to_owned()),
+                ("independent".to_owned(), "0.1.0".to_owned()),
+            ])
+        );
+
+        // Sibling directories remain untouched after the full update pipeline.
+        assert_eq!(
+            fs_err::read_to_string(direct_dep.join("src/lib.rs")).unwrap(),
+            "pub fn direct() -> u32 { 1 }\n"
+        );
+        assert_eq!(
+            fs_err::read_to_string(transitive_ws.join("crates/leaf-core/src/lib.rs")).unwrap(),
+            "pub fn leaf() -> u32 { 2 }\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn git_only_handles_removed_historical_sibling_and_multi_level_parent_deps() {
+        let root = crate::fs_utils::Utf8TempDir::new().unwrap();
+        let org_a = root.path().join("org-a");
+        let org_b = root.path().join("org-b");
+        let repo_dir = org_a.join("my-app");
+        let historical_sibling = org_a.join("historical-sibling");
+        let deep_dep = org_b.join("deep-dep");
+
+        write_package(&historical_sibling, "historical-sibling", "0.1.0", "");
+        write_package(&deep_dep, "deep-dep", "0.1.0", "");
+
+        // Initial release depends on BOTH a `../` sibling and a `../../` multi-level external crate.
+        fs_err::create_dir_all(&repo_dir).unwrap();
+        let repo = git_cmd::Repo::init(&repo_dir);
+        write_package(
+            &repo_dir,
+            "my-app",
+            "0.1.0",
+            "[dependencies]\nhistorical-sibling = { path = \"../historical-sibling\" }\ndeep-dep = { path = \"../../org-b/deep-dep\" }\n",
+        );
+        repo.add_all_and_commit("feat: initial release").unwrap();
+        repo.tag("v0.1.0", "initial release").unwrap();
+
+        // Intermediate commit touches source while still referencing `../historical-sibling`.
+        fs_err::write(repo_dir.join("src/lib.rs"), "pub fn v1() -> u32 { 1 }\n").unwrap();
+        repo.add_all_and_commit("fix: intermediate change while historical sibling present")
+            .unwrap();
+
+        // HEAD removes `../historical-sibling` while keeping `../../org-b/deep-dep`.
+        fs_err::write(
+            repo_dir.join("Cargo.toml"),
+            package_manifest(
+                "my-app",
+                "0.1.0",
+                "[dependencies]\ndeep-dep = { path = \"../../org-b/deep-dep\" }\n",
+            ),
+        )
+        .unwrap();
+        repo.add_all_and_commit("chore: drop historical sibling dependency")
+            .unwrap();
+
+        let metadata = cargo_utils::get_manifest_metadata(&repo_dir.join("Cargo.toml")).unwrap();
+        let req = super::UpdateRequest::new(metadata)
+            .unwrap()
+            .with_default_package_config(crate::UpdateConfig {
+                git_only: Some(true),
+                semver_check: false,
+                ..Default::default()
+            });
+
+        let (updates, temp_repo) = super::next_versions(&req).await.unwrap();
+        assert_eq!(updates.updates().len(), 1);
+        assert_eq!(updates.updates()[0].1.version.to_string(), "0.1.1");
+
+        drop(temp_repo);
+        // Real external directories remain untouched.
+        assert!(historical_sibling.join("Cargo.toml").is_file());
+        assert!(deep_dep.join("Cargo.toml").is_file());
     }
 }

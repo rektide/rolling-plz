@@ -10,6 +10,7 @@ mod command;
 mod copy_dir;
 mod diff;
 mod download;
+mod external_paths;
 pub mod fs_utils;
 mod git;
 pub mod http_client;

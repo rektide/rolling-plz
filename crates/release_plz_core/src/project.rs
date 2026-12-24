@@ -106,6 +106,11 @@ impl Project {
         &self.root
     }
 
+    #[must_use]
+    pub(crate) fn manifest_dir(&self) -> &Utf8Path {
+        &self.manifest_dir
+    }
+
     /// Packages that can be published, ordered by release order.
     #[must_use]
     pub fn publishable_packages(&self) -> Vec<&Package> {
@@ -134,11 +139,23 @@ impl Project {
         &self,
         explicit_remote: Option<&str>,
     ) -> anyhow::Result<TempRepo> {
-        let (repository, tmp_project_manifest_dir) = TempRepo::from_project_and_manifest_dir(
-            &self.root,
-            &self.manifest_dir,
-            explicit_remote,
-        )?;
+        self.get_repo_with_remote_and_origin(explicit_remote, &self.root)
+    }
+
+    /// Like [`Self::get_repo_with_remote`], resolving out-of-repo relative path
+    /// dependencies against `original_root`.
+    pub(crate) fn get_repo_with_remote_and_origin(
+        &self,
+        explicit_remote: Option<&str>,
+        original_root: &Utf8Path,
+    ) -> anyhow::Result<TempRepo> {
+        let (repository, tmp_project_manifest_dir) =
+            TempRepo::from_project_and_manifest_dir_with_origin(
+                &self.root,
+                &self.manifest_dir,
+                explicit_remote,
+                original_root,
+            )?;
         debug!("tmp_project_manifest_dir: {tmp_project_manifest_dir:?}");
         Ok(repository)
     }

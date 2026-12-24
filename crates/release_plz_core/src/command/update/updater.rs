@@ -31,6 +31,7 @@ use crate::{
     package_compare::{CARGO_TOML_ORIG, CARGO_VCS_INFO, PackageFiles},
     registry_packages::{PackagesCollection, RegistryPackage},
     semver_check::{self, SemverCheck},
+    tmp_repo::TempRepo,
     toml_compare,
     version::{NextVersionFromDiff as _, patch_increment},
 };
@@ -129,13 +130,13 @@ impl Updater<'_> {
     pub async fn packages_to_update(
         &self,
         registry_packages: &PackagesCollection,
-        repository: &Repo,
+        temp_repo: &TempRepo,
         local_manifest_path: &Utf8Path,
     ) -> anyhow::Result<PackagesUpdate> {
         debug!("calculating local packages");
 
         let packages_diffs = self
-            .get_packages_diffs(registry_packages, repository)
+            .get_packages_diffs(registry_packages, temp_repo)
             .await?;
         let version_groups = self.get_version_groups(&packages_diffs)?;
         debug!("version groups: {:?}", version_groups);
@@ -557,10 +558,11 @@ impl Updater<'_> {
     async fn get_packages_diffs(
         &self,
         registry_packages: &PackagesCollection,
-        repository: &Repo,
+        temp_repo: &TempRepo,
     ) -> anyhow::Result<Vec<(&Package, Diff)>> {
         // Store diff for each package. This operation is not thread safe, so we do it in one
         // package at a time.
+        let repository = &temp_repo.repo;
 
         let packages = self.packages_to_process();
         if packages.is_empty() {
@@ -576,7 +578,7 @@ impl Updater<'_> {
             .iter()
             .map(|&p| {
                 let diff = self
-                    .get_diff(p, registry_packages, repository, &head)
+                    .get_diff(p, registry_packages, temp_repo, &head)
                     .with_context(|| {
                         format!("failed to retrieve difference of package {}", p.name)
                     })?;
@@ -987,9 +989,10 @@ impl Updater<'_> {
         &self,
         package: &Package,
         registry_packages: &PackagesCollection,
-        repository: &Repo,
+        temp_repo: &TempRepo,
         head: &str,
     ) -> anyhow::Result<Diff> {
+        let repository = &temp_repo.repo;
         info!(
             "determining next version for {} {}",
             package.name, package.version
@@ -1022,7 +1025,7 @@ impl Updater<'_> {
         self.get_package_diff(
             package,
             registry_package,
-            repository,
+            temp_repo,
             head,
             tag_commit.as_deref(),
             &mut diff,
@@ -1035,11 +1038,12 @@ impl Updater<'_> {
         &self,
         package: &Package,
         registry_package: Option<&RegistryPackage>,
-        repository: &Repo,
+        temp_repo: &TempRepo,
         head: &str,
         tag_commit: Option<&str>,
         diff: &mut Diff,
     ) -> anyhow::Result<()> {
+        let repository = &temp_repo.repo;
         let package_path = get_package_path(package, repository, self.project.root())
             .context("failed to determine package path")?;
         let package_path = package_path.as_path();
@@ -1092,6 +1096,11 @@ impl Updater<'_> {
             checkout_commit(repository, current_commit_hash)?;
             // Equality and changed-file checks inspect the same snapshot.
             let local_package_files = checkout_package_files.files_at(index);
+            if !local_package_files.is_cached() {
+                // Historical commits may reference out-of-repo path dependencies that
+                // were later removed at HEAD; ensure their links exist before Cargo runs.
+                temp_repo.ensure_external_paths();
+            }
             if let Some((released_package, released_path)) = released {
                 let are_packages_equal = check_package_equality(
                     package,

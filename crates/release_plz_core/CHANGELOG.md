@@ -5,6 +5,12 @@
 
 ## [Unreleased]
 
+## [0.1.2](https://github.com/rektide/rolling-plz/compare/rolling-plz-core-v0.1.1...rolling-plz-core-v0.1.2) - 2026-12-30
+
+### Fixed
+
+- *(update)* preserve out-of-repo relative path dependencies in temporary checkouts
+
 ## [0.1.1](https://github.com/rektide/rolling-plz/compare/rolling-plz-core-v0.1.0...rolling-plz-core-v0.1.1) - 2026-12-24
 
 ### Added

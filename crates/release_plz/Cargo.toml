@@ -1,6 +1,6 @@
 [package]
 name = "rolling-plz"
-version = "0.1.1"
+version = "0.1.2"
 edition.workspace = true
 description = "A release-plz fork for Rust workspaces: share one version sequence and publish only affected crates"
 repository = "https://github.com/rektide/rolling-plz"
@@ -20,7 +20,7 @@ all-static = ["rolling-plz-core/all-static"]
 
 [dependencies]
 git_cmd = { path = "../git_cmd", version = "0.9.2" }
-rolling-plz-core = { path = "../release_plz_core", version = "0.1.1", default-features = false }
+rolling-plz-core = { path = "../release_plz_core", version = "0.1.2", default-features = false }
 cargo_utils = { path = "../cargo_utils", version = "0.4" }
 
 anyhow.workspace = true

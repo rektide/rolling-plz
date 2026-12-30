@@ -1,6 +1,6 @@
 [package]
 name = "rolling-plz-core"
-version = "0.1.1"
+version = "0.1.2"
 edition.workspace = true
 description = "Release planning for rolling-plz, a release-plz fork that shares one version sequence across a group of crates"
 repository = "https://github.com/rektide/rolling-plz"

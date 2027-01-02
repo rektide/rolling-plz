@@ -7,6 +7,8 @@ use cargo_metadata::camino::{Utf8Path, Utf8PathBuf};
 use rolling_plz_core::{Project, ReleaseMetadata, ReleaseMetadataBuilder};
 use std::collections::HashSet;
 
+use crate::adopt::{AdoptOptions, plan_adoption};
+
 const CARGO_REGISTRY_TOKEN: &str = "CARGO_REGISTRY_TOKEN";
 const GITHUB_TOKEN: &str = "GITHUB_TOKEN";
 const CUSTOM_GITHUB_TOKEN: &str = "ROLLING_PLZ_TOKEN";
@@ -32,6 +34,7 @@ pub fn init(manifest_path: &Utf8Path, toml_check: bool) -> anyhow::Result<()> {
     let repo_url = gh::repo_url()?;
 
     greet();
+    let adopted_workspace = maybe_adopt_workspace(manifest_path)?;
     let trusted_publishing = should_use_trusted_publishing()?;
     if trusted_publishing {
         print_settings_urls(&project)?;
@@ -46,8 +49,33 @@ pub fn init(manifest_path: &Utf8Path, toml_check: bool) -> anyhow::Result<()> {
     write_actions_yaml(github_token, trusted_publishing, persist_credentials)?;
 
     let secrets_stored = !trusted_publishing || github_token != GITHUB_TOKEN;
-    print_recap(&repo_url, secrets_stored);
+    print_recap(&repo_url, secrets_stored, adopted_workspace);
     Ok(())
+}
+
+fn maybe_adopt_workspace(manifest_path: &Utf8Path) -> anyhow::Result<bool> {
+    let plan = plan_adoption(
+        manifest_path,
+        AdoptOptions {
+            dry_run: true,
+            git_only: false,
+        },
+    )?;
+    if !plan.has_changes() {
+        return Ok(false);
+    }
+    println!(
+        "\nDetected workspace updates needed for rolling versioning:\n{}",
+        plan.format_receipt(true)
+    );
+    let should_adopt = ask_confirmation(
+        "👉 Do you want to apply these rolling-plz workspace adoption changes now?",
+    )?;
+    if should_adopt {
+        plan.apply()?;
+        println!("{}", plan.format_receipt(false));
+    }
+    Ok(should_adopt)
 }
 
 fn actions_file_parent() -> Utf8PathBuf {
@@ -142,12 +170,16 @@ fn store_github_token() -> anyhow::Result<&'static str> {
     Ok(github_token)
 }
 
-fn print_recap(repo_url: &str, secrets_stored: bool) {
+fn print_recap(repo_url: &str, secrets_stored: bool, adopted_workspace: bool) {
     println!(
         "All done 🎉
 - GitHub action file written to {}",
         actions_file()
     );
+
+    if adopted_workspace {
+        println!("- Workspace adopted for rolling-plz");
+    }
 
     if secrets_stored {
         println!(

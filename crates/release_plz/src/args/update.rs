@@ -327,6 +327,10 @@ mod tests {
             .update_request(&config, fake_metadata())
             .unwrap();
         let pkg_config = req.get_package_config("aaa");
-        assert_eq!(pkg_config, rolling_plz_core::PackageUpdateConfig::default());
+        let expected: rolling_plz_core::PackageUpdateConfig =
+            rolling_plz_core::UpdateConfig::default()
+                .with_rolling_version_group(rolling_plz_core::DEFAULT_ROLLING_VERSION_GROUP)
+                .into();
+        assert_eq!(pkg_config, expected);
     }
 }

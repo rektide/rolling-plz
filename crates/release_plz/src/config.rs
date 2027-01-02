@@ -28,6 +28,13 @@ pub struct Config {
     /// Not all settings of `workspace` can be overridden.
     #[serde(default, deserialize_with = "deserialize_unique_packages")]
     package: Vec<PackageSpecificConfigWithName>,
+    /// Implicit workspace default versioning policy derived from the config file name.
+    ///
+    /// Not serialized to or deserialized from TOML: `rolling-plz.toml` (or no config file)
+    /// defaults to `rolling`, while `release-plz.toml` defaults to `independent`.
+    #[serde(skip)]
+    #[schemars(skip)]
+    default_versioning: Versioning,
 }
 
 fn deserialize_unique_packages<'de, D>(
@@ -49,41 +56,130 @@ where
     Ok(packages)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ResolvedGrouping {
+    Rolling(String),
+    Lockstep(String),
+    Independent,
+}
+
 impl Config {
-    /// Package-specific configurations merged with the workspace defaults.
+    /// Override the implicit workspace default versioning policy (derived from the config filename).
+    pub fn with_default_versioning(mut self, versioning: Versioning) -> Self {
+        self.default_versioning = versioning;
+        self
+    }
+
+    /// Implicit workspace default versioning policy (before any explicit `versioning` setting).
+    #[cfg(test)]
+    pub fn default_versioning(&self) -> Versioning {
+        self.default_versioning
+    }
+
+    fn resolve_workspace_grouping(&self) -> anyhow::Result<ResolvedGrouping> {
+        let defaults = &self.workspace.packages_defaults;
+        defaults.validate().context("Wrong workspace context")?;
+        if let Some(versioning) = defaults.versioning
+            && defaults.rolling_version_group.is_some()
+            && versioning != Versioning::Rolling
+        {
+            anyhow::bail!(
+                "Wrong workspace context: Config options `versioning = \"{}\"` and \
+                `rolling_version_group` are mutually exclusive: remove `rolling_version_group` \
+                or set `versioning = \"rolling\"`.",
+                versioning.as_str()
+            );
+        }
+
+        if let Some(group) = &defaults.rolling_version_group {
+            Ok(ResolvedGrouping::Rolling(group.clone()))
+        } else {
+            match defaults.versioning.unwrap_or(self.default_versioning) {
+                Versioning::Rolling => Ok(ResolvedGrouping::Rolling(
+                    rolling_plz_core::DEFAULT_ROLLING_VERSION_GROUP.to_string(),
+                )),
+                Versioning::Independent => Ok(ResolvedGrouping::Independent),
+                Versioning::Lockstep => Ok(ResolvedGrouping::Lockstep(
+                    rolling_plz_core::DEFAULT_LOCKSTEP_VERSION_GROUP.to_string(),
+                )),
+            }
+        }
+    }
+
+    /// Package-specific configurations merged with the workspace defaults, alongside
+    /// the resolved workspace default grouping.
     ///
     /// Returns an error if the settings are invalid in the workspace defaults or
     /// in any merged package configuration.
     /// The workspace defaults are validated even if no package is configured.
-    fn merged_packages(&self) -> anyhow::Result<Vec<(&str, PackageSpecificConfig)>> {
+    fn resolved_packages(
+        &self,
+    ) -> anyhow::Result<(ResolvedGrouping, Vec<(&str, PackageSpecificConfig)>)> {
         let defaults = &self.workspace.packages_defaults;
-        defaults.validate().context("Wrong workspace context")?;
+        let ws_grouping = self.resolve_workspace_grouping()?;
 
         let merged: Vec<(&str, PackageSpecificConfig)> = self
             .package
             .iter()
             .map(|p| {
-                let config = p.config.clone().merge(defaults.clone());
+                validate_package_own_versioning(&p.config)
+                    .with_context(|| format!("Wrong configuration of package {}", p.name))?;
+
+                let mut config = p.config.clone().merge(defaults.clone());
                 config
                     .common
                     .validate()
                     .with_context(|| format!("Wrong configuration of package {}", p.name))?;
-                anyhow::ensure!(
-                    !(config.version_group.is_some()
-                        && config.common.rolling_version_group.is_some()),
-                    "Wrong configuration of package {}: Config options 'version_group' and \
-                    'rolling_version_group' are mutually exclusive: use either `version_group` \
-                    or `rolling_version_group`, not both.",
-                    p.name
-                );
+
+                let grouping = if let Some(vg) = &p.config.version_group {
+                    ResolvedGrouping::Lockstep(vg.clone())
+                } else if let Some(rg) = &p.config.common.rolling_version_group {
+                    ResolvedGrouping::Rolling(rg.clone())
+                } else if let Some(versioning) = p.config.common.versioning {
+                    match versioning {
+                        Versioning::Rolling => ResolvedGrouping::Rolling(
+                            defaults.rolling_version_group.clone().unwrap_or_else(|| {
+                                rolling_plz_core::DEFAULT_ROLLING_VERSION_GROUP.to_string()
+                            }),
+                        ),
+                        Versioning::Independent => ResolvedGrouping::Independent,
+                        Versioning::Lockstep => ResolvedGrouping::Lockstep(
+                            rolling_plz_core::DEFAULT_LOCKSTEP_VERSION_GROUP.to_string(),
+                        ),
+                    }
+                } else {
+                    ws_grouping.clone()
+                };
+
+                match grouping {
+                    ResolvedGrouping::Rolling(group) => {
+                        config.common.rolling_version_group = Some(group);
+                        config.version_group = None;
+                    }
+                    ResolvedGrouping::Lockstep(group) => {
+                        config.version_group = Some(group);
+                        config.common.rolling_version_group = None;
+                    }
+                    ResolvedGrouping::Independent => {
+                        config.version_group = None;
+                        config.common.rolling_version_group = None;
+                    }
+                }
+
                 Ok((p.name.as_str(), config))
             })
             .collect::<anyhow::Result<_>>()?;
 
         let mut version_group_names = HashSet::new();
         let mut rolling_group_names = HashSet::new();
-        if let Some(group) = &defaults.rolling_version_group {
-            rolling_group_names.insert(group.as_str());
+        match &ws_grouping {
+            ResolvedGrouping::Rolling(group) => {
+                rolling_group_names.insert(group.as_str());
+            }
+            ResolvedGrouping::Lockstep(group) => {
+                version_group_names.insert(group.as_str());
+            }
+            ResolvedGrouping::Independent => {}
         }
         for (_, config) in &merged {
             if let Some(group) = &config.version_group {
@@ -102,7 +198,35 @@ impl Config {
             );
         }
 
-        Ok(merged)
+        Ok((ws_grouping, merged))
+    }
+
+    #[cfg(test)]
+    fn merged_packages(&self) -> anyhow::Result<Vec<(&str, PackageSpecificConfig)>> {
+        self.resolved_packages().map(|(_, packages)| packages)
+    }
+
+    fn default_update_config(
+        &self,
+        ws_grouping: &ResolvedGrouping,
+    ) -> rolling_plz_core::UpdateConfig {
+        let mut update_config: rolling_plz_core::UpdateConfig =
+            self.workspace.packages_defaults.clone().into();
+        match ws_grouping {
+            ResolvedGrouping::Rolling(group) => {
+                update_config.rolling_version_group = Some(group.clone());
+                update_config.version_group = None;
+            }
+            ResolvedGrouping::Lockstep(group) => {
+                update_config.version_group = Some(group.clone());
+                update_config.rolling_version_group = None;
+            }
+            ResolvedGrouping::Independent => {
+                update_config.rolling_version_group = None;
+                update_config.version_group = None;
+            }
+        }
+        update_config
     }
 
     pub fn fill_update_config(
@@ -110,13 +234,12 @@ impl Config {
         is_changelog_update_disabled: bool,
         update_request: UpdateRequest,
     ) -> anyhow::Result<UpdateRequest> {
-        let packages = self.merged_packages()?;
-        let mut default_update_config = self.workspace.packages_defaults.clone();
+        let (ws_grouping, packages) = self.resolved_packages()?;
+        let mut default_update_config = self.default_update_config(&ws_grouping);
         if is_changelog_update_disabled {
-            default_update_config.changelog_update = false.into();
+            default_update_config.changelog_update = false;
         }
-        let mut update_request =
-            update_request.with_default_package_config(default_update_config.into());
+        let mut update_request = update_request.with_default_package_config(default_update_config);
         for (package, mut update_config) in packages {
             if is_changelog_update_disabled {
                 update_config.common.changelog_update = false.into();
@@ -130,9 +253,10 @@ impl Config {
         &self,
         set_version_request: SetVersionRequest,
     ) -> anyhow::Result<SetVersionRequest> {
-        let packages = self.merged_packages()?;
-        let mut set_version_request = set_version_request
-            .with_default_package_config(self.workspace.packages_defaults.clone().into());
+        let (ws_grouping, packages) = self.resolved_packages()?;
+        let default_update_config = self.default_update_config(&ws_grouping);
+        let mut set_version_request =
+            set_version_request.with_default_package_config(default_update_config);
         for (package, config) in packages {
             set_version_request = set_version_request.with_package_config(package, config.into());
         }
@@ -145,7 +269,7 @@ impl Config {
         no_verify: bool,
         release_request: ReleaseRequest,
     ) -> anyhow::Result<ReleaseRequest> {
-        let packages = self.merged_packages()?;
+        let (_, packages) = self.resolved_packages()?;
         let mut default_config = self.workspace.packages_defaults.clone();
         if no_verify {
             default_config.publish_no_verify = Some(true);
@@ -342,6 +466,48 @@ fn parse_duration_unit(input: &str) -> anyhow::Result<(&str, DurationUnit)> {
     }
 }
 
+/// Validate conflicting versioning/grouping fields set explicitly on a single `[[package]]` table.
+fn validate_package_own_versioning(pkg: &PackageSpecificConfig) -> anyhow::Result<()> {
+    validate_group_name(
+        pkg.common.rolling_version_group.as_deref(),
+        "rolling_version_group",
+    )?;
+    validate_group_name(pkg.version_group.as_deref(), "version_group")?;
+    anyhow::ensure!(
+        !(pkg.version_group.is_some() && pkg.common.rolling_version_group.is_some()),
+        "Config options 'version_group' and 'rolling_version_group' are mutually exclusive: \
+        use either `version_group` or `rolling_version_group`, not both."
+    );
+    if let Some(versioning) = pkg.common.versioning {
+        if pkg.common.rolling_version_group.is_some() && versioning != Versioning::Rolling {
+            anyhow::bail!(
+                "Config options `versioning = \"{}\"` and `rolling_version_group` are mutually \
+                exclusive: remove `rolling_version_group` or set `versioning = \"rolling\"`.",
+                versioning.as_str()
+            );
+        }
+        if pkg.version_group.is_some() && versioning != Versioning::Lockstep {
+            anyhow::bail!(
+                "Config options `versioning = \"{}\"` and `version_group` are mutually \
+                exclusive: remove `version_group` or set `versioning = \"lockstep\"`.",
+                versioning.as_str()
+            );
+        }
+    }
+    Ok(())
+}
+
+fn validate_group_name(group: Option<&str>, field_name: &str) -> anyhow::Result<()> {
+    if let Some(group) = group {
+        anyhow::ensure!(!group.is_empty(), "`{field_name}` can't be empty.");
+        anyhow::ensure!(
+            !group.contains('\0'),
+            "`{field_name}` cannot contain NUL characters."
+        );
+    }
+    Ok(())
+}
+
 /// Config at the `[[package]]` level.
 #[derive(Serialize, Deserialize, PartialEq, Eq, Debug, Clone, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -532,6 +698,14 @@ pub struct PackageConfig {
     /// Custom regex to match commit types that should trigger a major version increment.
     /// Useful when using non-conventional commit prefixes.
     pub custom_major_increment_regex: Option<String>,
+    /// # Versioning
+    /// Versioning policy for the workspace or package:
+    /// - `rolling`: share one release sequence, publishing only changed packages and their dependents.
+    ///   Default for `rolling-plz.toml` (and when no config file is found).
+    /// - `independent`: version and release each package independently (classic `release-plz` behavior).
+    ///   Default for `release-plz.toml`.
+    /// - `lockstep`: keep packages at the same version (equivalent to a shared `version_group`).
+    pub versioning: Option<Versioning>,
     /// # Rolling Version Group
     /// Group name for packages that share one release sequence.
     /// The largest required bump applies to the group's highest current version.
@@ -559,6 +733,7 @@ impl From<PackageConfig> for rolling_plz_core::UpdateConfig {
             publish_all_features: config.publish_all_features == Some(true),
             semver_check_features: config.semver_check_features,
             rolling_version_group: config.rolling_version_group,
+            version_group: None,
         }
     }
 }
@@ -586,10 +761,10 @@ impl PackageConfig {
                 .is_none_or(|sets| !sets.is_empty()),
             "`semver_check_features` can't be empty. To disable the semver check, set `semver_check = false`."
         );
-        anyhow::ensure!(
-            self.rolling_version_group.as_deref() != Some(""),
-            "`rolling_version_group` can't be empty."
-        );
+        validate_group_name(
+            self.rolling_version_group.as_deref(),
+            "rolling_version_group",
+        )?;
         Ok(())
     }
 
@@ -628,7 +803,35 @@ impl PackageConfig {
                 .custom_major_increment_regex
                 .or(default.custom_major_increment_regex),
             git_only: self.git_only.or(default.git_only),
+            versioning: self.versioning.or(default.versioning),
             rolling_version_group: self.rolling_version_group.or(default.rolling_version_group),
+        }
+    }
+}
+
+/// Versioning policy for a workspace or package.
+#[derive(Serialize, Deserialize, Default, PartialEq, Eq, Debug, Clone, Copy, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Versioning {
+    /// # Rolling
+    /// Share one release sequence across the workspace (or named `rolling_version_group`),
+    /// publishing only changed packages and their dependents.
+    #[default]
+    Rolling,
+    /// # Independent
+    /// Version and release each package independently (classic `release-plz` behavior).
+    Independent,
+    /// # Lockstep
+    /// Keep packages at the same version (either workspace-wide or via named `version_group`).
+    Lockstep,
+}
+
+impl Versioning {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Rolling => "rolling",
+            Self::Independent => "independent",
+            Self::Lockstep => "lockstep",
         }
     }
 }
@@ -752,6 +955,7 @@ mod tests {
                 max_analyze_commits: default_max_analyze_commits(),
             },
             package: [].into(),
+            default_versioning: Versioning::Rolling,
         }
     }
 
@@ -895,6 +1099,7 @@ mod tests {
                 },
             }]
             .into(),
+            default_versioning: Versioning::Rolling,
         };
 
         expect_test::expect![[r#"
@@ -1162,5 +1367,228 @@ unknown = false"#;
             ),
             "{error:#}"
         );
+    }
+
+    #[test]
+    fn default_versioning_rolling_joins_implicit_default_group() {
+        let config: Config = toml::from_str("").unwrap();
+        let request = config
+            .fill_update_config(
+                false,
+                UpdateRequest::new(fake_package::metadata::fake_metadata()).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(
+            request
+                .get_package_config("unconfigured")
+                .rolling_version_group(),
+            Some(rolling_plz_core::DEFAULT_ROLLING_VERSION_GROUP)
+        );
+        assert_eq!(
+            request.get_package_config("unconfigured").version_group(),
+            None
+        );
+    }
+
+    #[test]
+    fn default_versioning_independent_opts_out_of_implicit_groups() {
+        let config = toml::from_str::<Config>("")
+            .unwrap()
+            .with_default_versioning(Versioning::Independent);
+        let request = config
+            .fill_update_config(
+                false,
+                UpdateRequest::new(fake_package::metadata::fake_metadata()).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(
+            request
+                .get_package_config("unconfigured")
+                .rolling_version_group(),
+            None
+        );
+        assert_eq!(
+            request.get_package_config("unconfigured").version_group(),
+            None
+        );
+    }
+
+    #[test]
+    fn workspace_versioning_lockstep_joins_implicit_lockstep_group() {
+        let config: Config = toml::from_str(
+            r#"
+            [workspace]
+            versioning = "lockstep"
+            "#,
+        )
+        .unwrap();
+        let request = config
+            .fill_update_config(
+                false,
+                UpdateRequest::new(fake_package::metadata::fake_metadata()).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(
+            request.get_package_config("unconfigured").version_group(),
+            Some(rolling_plz_core::DEFAULT_LOCKSTEP_VERSION_GROUP)
+        );
+        assert_eq!(
+            request
+                .get_package_config("unconfigured")
+                .rolling_version_group(),
+            None
+        );
+    }
+
+    #[test]
+    fn package_overrides_inherited_workspace_versioning_without_false_conflict() {
+        let config: Config = toml::from_str(
+            r#"
+            [workspace]
+            versioning = "rolling"
+
+            [[package]]
+            name = "locked"
+            version_group = "sync"
+
+            [[package]]
+            name = "solo"
+            versioning = "independent"
+
+            [[package]]
+            name = "named_rolling"
+            rolling_version_group = "default"
+            "#,
+        )
+        .unwrap();
+        let request = config
+            .fill_update_config(
+                false,
+                UpdateRequest::new(fake_package::metadata::fake_metadata()).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(
+            request
+                .get_package_config("unconfigured")
+                .rolling_version_group(),
+            Some(rolling_plz_core::DEFAULT_ROLLING_VERSION_GROUP)
+        );
+        assert_eq!(
+            request.get_package_config("locked").version_group(),
+            Some("sync")
+        );
+        assert_eq!(
+            request.get_package_config("locked").rolling_version_group(),
+            None
+        );
+        assert_eq!(request.get_package_config("solo").version_group(), None);
+        assert_eq!(
+            request.get_package_config("solo").rolling_version_group(),
+            None
+        );
+        // User-authored group named `"default"` stays distinct from the internal sentinel.
+        assert_eq!(
+            request
+                .get_package_config("named_rolling")
+                .rolling_version_group(),
+            Some("default")
+        );
+        assert_ne!(
+            request
+                .get_package_config("named_rolling")
+                .rolling_version_group(),
+            request
+                .get_package_config("unconfigured")
+                .rolling_version_group()
+        );
+    }
+
+    #[test]
+    fn package_rolling_group_overrides_workspace_independent_and_lockstep() {
+        for ws_policy in ["independent", "lockstep"] {
+            let config: Config = toml::from_str(&format!(
+                r#"
+                [workspace]
+                versioning = "{ws_policy}"
+
+                [[package]]
+                name = "rolled"
+                rolling_version_group = "fast"
+
+                [[package]]
+                name = "default_rolled"
+                versioning = "rolling"
+                "#
+            ))
+            .unwrap();
+            let request = config
+                .fill_update_config(
+                    false,
+                    UpdateRequest::new(fake_package::metadata::fake_metadata()).unwrap(),
+                )
+                .unwrap();
+            assert_eq!(
+                request.get_package_config("rolled").rolling_version_group(),
+                Some("fast")
+            );
+            assert_eq!(request.get_package_config("rolled").version_group(), None);
+            assert_eq!(
+                request
+                    .get_package_config("default_rolled")
+                    .rolling_version_group(),
+                Some(rolling_plz_core::DEFAULT_ROLLING_VERSION_GROUP)
+            );
+            assert_eq!(
+                request.get_package_config("default_rolled").version_group(),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn conflicting_versioning_and_group_on_same_table_are_rejected() {
+        for bad_toml in [
+            r#"
+            [workspace]
+            versioning = "independent"
+            rolling_version_group = "x"
+            "#,
+            r#"
+            [workspace]
+            versioning = "lockstep"
+            rolling_version_group = "x"
+            "#,
+            r#"
+            [[package]]
+            name = "crate1"
+            versioning = "independent"
+            rolling_version_group = "x"
+            "#,
+            r#"
+            [[package]]
+            name = "crate1"
+            versioning = "lockstep"
+            rolling_version_group = "x"
+            "#,
+            r#"
+            [[package]]
+            name = "crate1"
+            versioning = "rolling"
+            version_group = "x"
+            "#,
+            r#"
+            [[package]]
+            name = "crate1"
+            versioning = "independent"
+            version_group = "x"
+            "#,
+        ] {
+            let config: Config = toml::from_str(bad_toml).unwrap();
+            let error = config.merged_packages().unwrap_err();
+            assert!(
+                format!("{error:#}").contains("mutually exclusive"),
+                "expected mutual exclusion error for:\n{bad_toml}\ngot: {error:#}"
+            );
+        }
     }
 }

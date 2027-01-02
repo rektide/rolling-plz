@@ -37,18 +37,35 @@ coexist with `release-plz`.
 cargo install --locked rolling-plz
 ```
 
-To opt in for the whole workspace, create `rolling-plz.toml` beside the root `Cargo.toml`:
+Rolling versioning is enabled **by default** when using `rolling-plz.toml` (or with no
+config file at all) — no `rolling_version_group` boilerplate is required.
+
+Give each releasable member its own version (e.g. `version = "1.4.0"`) in `Cargo.toml`.
+The manifests store the last release of each crate, so `version.workspace = true`
+would prevent a crate from skipping a release. If your workspace currently uses
+`version.workspace = true` or versionless internal path dependencies, run `adopt`:
+
+```sh
+rolling-plz adopt --dry-run
+rolling-plz adopt
+```
+
+`rolling-plz adopt` converts `version.workspace = true` to explicit per-crate versions,
+adds caret `version` requirements (`"X.Y.Z"`, never `"=X.Y.Z"`) to internal normal and
+build workspace path dependencies (leaving path-only `[dev-dependencies]` untouched), and
+creates a minimal `rolling-plz.toml` if none exists (pass `--git-only` for tag-only repos).
+
+To control the versioning policy explicitly, set `versioning` under `[workspace]` or
+`[[package]]`:
 
 ```toml
 [workspace]
-rolling_version_group = "editor"
+versioning = "rolling" # "rolling" (default), "independent", or "lockstep"
 ```
 
-Give each member its own version (e.g. `version = "1.4.0"`) in `Cargo.toml`.
-The manifests store the last release of each crate, so `version.workspace = true`
-would prevent a crate from skipping a release. To group only some crates, set
-`rolling_version_group` on their `[[package]]` entries instead. Use a different
-name for each independent release sequence.
+Use `rolling_version_group = "<name>"` or `version_group = "<name>"` when you want
+multiple independent groups in the same workspace. A package-level `version_group` or
+`rolling_version_group` overrides the inherited workspace `versioning` policy.
 
 Commit your configuration, then run these commands from a clean Git checkout or
 Jujutsu (`jj`) workspace:
@@ -72,12 +89,27 @@ release pull request and `rolling-plz release` publishes the prepared versions.
 
 ## Coming from release-plz
 
-The rolling policy is opt-in. Existing `release-plz.toml` files still work.
+Existing `release-plz.toml` files remain drop-in compatible: `rolling-plz` derives the
+default workspace `versioning` policy from the configuration filename:
+
+- `rolling-plz.toml`, `.rolling-plz.toml`, `.config/rolling-plz.toml`, or **no config
+  file** → defaults to `versioning = "rolling"`.
+- `release-plz.toml`, `.release-plz.toml`, `.config/release-plz.toml` (including via
+  `--config`) → defaults to `versioning = "independent"`.
+- Explicit `versioning = "rolling" | "independent" | "lockstep"` always overrides the
+  filename default.
+
 `rolling-plz` looks for `rolling-plz.toml`, `.rolling-plz.toml` and `.config/rolling-plz.toml`
 first, then the corresponding `release-plz` names. Use `--config PATH` to select a file.
 
-- Use `rolling_version_group` for a shared sequence with selective publishing, or
-  `version_group` for lockstep releases. A crate cannot use both.
+- Use `versioning = "rolling"` (or named `rolling_version_group`) for a shared sequence
+  with selective publishing, `versioning = "lockstep"` (or named `version_group`) for
+  lockstep releases, or `versioning = "independent"` for classic per-crate releases.
+  A single table cannot set conflicting options (e.g., both `version_group` and
+  `rolling_version_group`).
+- Run `rolling-plz adopt` to migrate an existing workspace off `version.workspace = true`
+  and add caret version requirements to internal path dependencies. `rolling-plz init`
+  also offers the same adoption step when initializing a workspace.
 - **Jujutsu (`jj`) workspaces:** works in both colocated and non-colocated `jj`
   workspaces (including secondary `jj workspace add` checkouts) without mutating
   the parent `.git` directory. Tags created with `jj tag set` are read natively,

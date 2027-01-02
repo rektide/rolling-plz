@@ -2108,3 +2108,126 @@ fn rolling_version_group_works_in_git_only_mode() {
         &[("core", "0.1.2"), ("cli", "0.1.2"), ("docs", "0.1.1")],
     );
 }
+
+#[test]
+fn rolling_plz_toml_and_zero_config_default_to_rolling_while_release_plz_toml_defaults_to_independent()
+ {
+    // 1. `rolling-plz.toml` with NO `versioning` or `rolling_version_group` defaults to rolling:
+    //    `b` (at 0.1.0) jumps straight to 0.2.1 because `a` is already at 0.2.0.
+    let (temp_dir, repo) = released_workspace(
+        &[
+            ("a", "version = \"0.2.0\"\n"),
+            ("b", "version = \"0.1.0\"\n"),
+        ],
+        "",
+        "",
+    );
+    fs_err::remove_file(repo.directory().join("release-plz.toml")).unwrap();
+    fs_err::write(
+        repo.directory().join("rolling-plz.toml"),
+        "[workspace]\nsemver_check = false\n",
+    )
+    .unwrap();
+    repo.add_all_and_commit("chore: switch to rolling-plz.toml")
+        .unwrap();
+    change_package(&repo, "b", "fix: fix b");
+
+    let summary = run_workspace_update(&temp_dir, &repo, None);
+    assert_locked_versions(repo.directory(), &[("a", "0.2.0"), ("b", "0.2.1")]);
+    assert!(summary.contains("`b`: 0.1.0 -> 0.2.1"), "{summary}");
+    assert!(!summary.contains("`a`"), "{summary}");
+
+    // 2. Zero config file also defaults to rolling.
+    let (temp_dir, repo) = released_workspace(
+        &[
+            ("a", "version = \"0.2.0\"\n"),
+            ("b", "version = \"0.1.0\"\n"),
+        ],
+        "",
+        "",
+    );
+    fs_err::remove_file(repo.directory().join("release-plz.toml")).unwrap();
+    repo.add_all_and_commit("chore: remove config file")
+        .unwrap();
+    change_package(&repo, "b", "fix: fix b");
+
+    let summary = run_workspace_update(&temp_dir, &repo, None);
+    assert_locked_versions(repo.directory(), &[("a", "0.2.0"), ("b", "0.2.1")]);
+    assert!(summary.contains("`b`: 0.1.0 -> 0.2.1"), "{summary}");
+
+    // 3. `release-plz.toml` defaults to independent: `b` stays independent (0.1.0 -> 0.1.1).
+    let (temp_dir, repo) = released_workspace(
+        &[
+            ("a", "version = \"0.2.0\"\n"),
+            ("b", "version = \"0.1.0\"\n"),
+        ],
+        "",
+        "[workspace]\nsemver_check = false\n",
+    );
+    change_package(&repo, "b", "fix: fix b");
+
+    let summary = run_workspace_update(&temp_dir, &repo, None);
+    assert_locked_versions(repo.directory(), &[("a", "0.2.0"), ("b", "0.1.1")]);
+    assert!(summary.contains("`b`: 0.1.0 -> 0.1.1"), "{summary}");
+}
+
+#[test]
+fn explicit_versioning_overrides_filename_default_and_supports_lockstep_and_package_overrides() {
+    // 1. Explicit `versioning = "lockstep"` in `rolling-plz.toml` bumps untouched siblings in lockstep.
+    let (temp_dir, repo) = released_workspace(
+        &[
+            ("a", "version = \"0.1.0\"\n"),
+            ("b", "version = \"0.1.0\"\n"),
+            ("solo", "version = \"0.1.0\"\n"),
+        ],
+        "",
+        "",
+    );
+    fs_err::remove_file(repo.directory().join("release-plz.toml")).unwrap();
+    fs_err::write(
+        repo.directory().join("rolling-plz.toml"),
+        "[workspace]\nsemver_check = false\nversioning = \"lockstep\"\n\
+         [[package]]\nname = \"solo\"\nversioning = \"independent\"\n",
+    )
+    .unwrap();
+    repo.add_all_and_commit("chore: configure lockstep")
+        .unwrap();
+    change_package(&repo, "a", "fix: fix a");
+
+    let summary = run_workspace_update(&temp_dir, &repo, None);
+    assert_locked_versions(
+        repo.directory(),
+        &[("a", "0.1.1"), ("b", "0.1.1"), ("solo", "0.1.0")],
+    );
+    assert!(summary.contains("`a`: 0.1.0 -> 0.1.1"), "{summary}");
+    assert!(summary.contains("`b`: 0.1.0 -> 0.1.1"), "{summary}");
+    assert!(!summary.contains("`solo`"), "{summary}");
+
+    // 2. Explicit `versioning = "rolling"` in `release-plz.toml` enables default rolling mode,
+    //    while a `[[package]]` with `version_group = "sync"` overrides it cleanly.
+    let (temp_dir, repo) = released_workspace(
+        &[
+            ("r1", "version = \"0.2.0\"\n"),
+            ("r2", "version = \"0.1.0\"\n"),
+            ("l1", "version = \"1.0.0\"\n"),
+            ("l2", "version = \"1.0.0\"\n"),
+        ],
+        "",
+        "[workspace]\nsemver_check = false\nversioning = \"rolling\"\n\
+         [[package]]\nname = \"l1\"\nversion_group = \"sync\"\n\
+         [[package]]\nname = \"l2\"\nversion_group = \"sync\"\n",
+    );
+    change_package(&repo, "r2", "fix: fix r2");
+    change_package(&repo, "l1", "fix: fix l1");
+
+    run_workspace_update(&temp_dir, &repo, None);
+    assert_locked_versions(
+        repo.directory(),
+        &[
+            ("r1", "0.2.0"),
+            ("r2", "0.2.1"),
+            ("l1", "1.0.1"),
+            ("l2", "1.0.1"),
+        ],
+    );
+}

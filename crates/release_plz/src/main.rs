@@ -1,3 +1,4 @@
+mod adopt;
 mod args;
 mod changelog_config;
 mod config;
@@ -70,6 +71,15 @@ async fn run(args: CliArgs) -> anyhow::Result<()> {
         Command::GenerateCompletions(cmd_args) => cmd_args.print(),
         Command::CheckUpdates => update_checker::check_update().await?,
         Command::GenerateSchema => generate_schema::generate_schema_to_disk()?,
+        Command::Adopt(cmd_args) => {
+            let manifest_path = cmd_args.manifest_path();
+            let options = adopt::AdoptOptions {
+                dry_run: cmd_args.dry_run,
+                git_only: cmd_args.git_only,
+            };
+            let plan = adopt::adopt(&manifest_path, options)?;
+            println!("{}", plan.format_receipt(options.dry_run));
+        }
         Command::Init(cmd_args) => init::init(&cmd_args.manifest_path(), !cmd_args.no_toml_check)?,
         Command::SetVersion(cmd_args) => {
             let config = cmd_args.config.load()?;

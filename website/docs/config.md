@@ -5,12 +5,16 @@ toc_max_heading_level: 4
 # Configuration
 
 `rolling-plz` is a fork of [release-plz](https://github.com/release-plz/release-plz).
-It accepts upstream configuration files and adds `rolling_version_group` for
-workspaces that [share a release sequence](https://github.com/rektide/rolling-plz#how-rolling-releases-work).
+It defaults to rolling versioning for `rolling-plz.toml` (and zero-config runs), keeps
+`release-plz.toml` backwards-compatible (`versioning = "independent"`), and adds
+`versioning` and `rolling_version_group` for workspaces that
+[share a release sequence](https://github.com/rektide/rolling-plz#how-rolling-releases-work).
 Use `rolling-plz` in place of `release-plz` in the upstream examples below.
 
 :::tip
-Configuration is optional. Before automating publication, check the
+Configuration is optional. Without a config file (or with `rolling-plz.toml`),
+`rolling-plz` defaults to `versioning = "rolling"`. With `release-plz.toml`, it defaults
+to `versioning = "independent"`. Before automating publication, check the
 [`release_always`](#the-release_always-field) setting.
 :::
 
@@ -118,6 +122,7 @@ the following sections:
   - [`semver_check`](#the-semver_check-field) — Run [cargo-semver-checks].
   - [`semver_check_features`](#the-semver_check_features-field) — Feature sets to check with
     [cargo-semver-checks].
+  - [`versioning`](#the-versioning-field) — Workspace versioning policy (`rolling`, `independent`, or `lockstep`).
 - [`[[package]]`](#the-package-section) — Package-specific configurations.
   - [`name`](#the-name-field) — Package name. *(Required)*.
   - [`changelog_include`](#the-changelog_include-field) — Include commits from other packages.
@@ -153,6 +158,7 @@ the following sections:
   - [`semver_check_features`](#the-semver_check_features-field-package-section) — Feature sets
     to check with [cargo-semver-checks].
   - [`version_group`](#the-version_group-field) — Group of packages with the same version.
+  - [`versioning`](#the-versioning-field-package-section) — Package versioning policy (`rolling`, `independent`, or `lockstep`).
 - [`[changelog]`](#the-changelog-section) — Changelog configuration.
   - [`header`](#the-header-field) — Changelog header.
   - [`body`](#the-body-field) — Changelog body.
@@ -866,11 +872,38 @@ use a patch bump when the group's highest version is already published, or reuse
 that version if it's still pending. The outside package follows its own versioning policy.
 
 **Manifest requirements.** Each releasable member must declare its own `version`
-in `Cargo.toml` so it can skip releases. Do not use `version.workspace = true`.
-A package cannot belong to both kinds of group, and the same name cannot be used
+in `Cargo.toml` so it can skip releases. Do not use `version.workspace = true`
+(run `rolling-plz adopt` to convert `version.workspace = true` to explicit per-crate
+versions and add caret internal dependency requirements). A single table cannot set
+conflicting options (such as both `version_group` and `rolling_version_group`, or
+`versioning = "independent"` alongside a group), and the same name cannot be used
 for both `version_group` and `rolling_version_group`.
 
 To group only some packages, use the [package setting](#the-rolling_version_group-field-package-section).
+
+#### The `versioning` field
+
+Controls the default versioning policy for the workspace:
+
+- `"rolling"` — Share one release sequence across the workspace, publishing only changed
+  packages and their dependents. **Default** when using `rolling-plz.toml`,
+  `.rolling-plz.toml`, `.config/rolling-plz.toml`, or no config file.
+- `"independent"` — Version and release each package independently (classic `release-plz`
+  behavior). **Default** when using `release-plz.toml`, `.release-plz.toml`, or
+  `.config/release-plz.toml` (including via `--config`).
+- `"lockstep"` — Keep packages at the same version (equivalent to a workspace-wide
+  `version_group`).
+
+Explicit `versioning` always overrides the filename default. Naming a
+[`rolling_version_group`](#the-rolling_version_group-field) or
+[`version_group`](#the-version_group-field) selects an orthogonal group name:
+
+```toml
+[workspace]
+versioning = "rolling"
+```
+
+This field can be overridden in the [`[[package]]`](#the-versioning-field-package-section) section.
 
 #### The `semver_check` field
 
@@ -1127,6 +1160,26 @@ In this case release-plz will only update `aaa` to `0.1.1` and `bbb` will remain
 However, if `bbb` depends on `aaa`, then `bbb` is updated too and the version is set to `0.2.1`
 for both packages.
 :::
+
+#### The `versioning` field (`package` section)
+
+Overrides [`workspace.versioning`](#the-versioning-field) for one package
+(`"rolling"`, `"independent"`, or `"lockstep"`).
+
+Setting `version_group` on a `[[package]]` overrides an inherited workspace
+`versioning = "rolling"`, and setting `rolling_version_group` overrides an inherited
+workspace `versioning = "independent"` or `"lockstep"`. Setting conflicting options
+on the same `[[package]]` table (such as `versioning = "rolling"` with `version_group`,
+or `versioning = "independent"` with `rolling_version_group`) is a configuration error.
+
+```toml
+[workspace]
+versioning = "rolling"
+
+[[package]]
+name = "experimental"
+versioning = "independent"
+```
 
 ### The `[changelog]` section
 

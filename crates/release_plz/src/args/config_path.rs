@@ -8,10 +8,10 @@ use clap::Args;
 use fs_err::read_to_string;
 use tracing::info;
 
-use crate::config::Config;
+use crate::config::{Config, Versioning};
 
 /// Paths checked in order when `--config` is not specified.
-const DEFAULT_CONFIG_PATHS: &[&str] = &[
+pub(crate) const DEFAULT_CONFIG_PATHS: &[&str] = &[
     "rolling-plz.toml",
     ".rolling-plz.toml",
     ".config/rolling-plz.toml",
@@ -70,6 +70,19 @@ fn load_default_config_in(directory: &Path) -> anyhow::Result<Config> {
     Ok(Config::default())
 }
 
+/// Determine the implicit workspace default versioning policy from the config filename.
+///
+/// `release-plz.toml` and `.release-plz.toml` default to `independent` for drop-in
+/// backwards compatibility with upstream `release-plz` configurations.
+/// `rolling-plz.toml`, `.rolling-plz.toml`, custom config names, and zero-config runs
+/// default to `rolling`.
+pub(crate) fn default_versioning_for_path(path: &Path) -> Versioning {
+    match path.file_name().and_then(|name| name.to_str()) {
+        Some("release-plz.toml" | ".release-plz.toml") => Versioning::Independent,
+        _ => Versioning::Rolling,
+    }
+}
+
 /// Try to load the configuration from the specified path.
 ///
 /// Returns `Ok(Some(config))` if the file is found and valid, `Ok(None)` if the file does not exist,
@@ -77,8 +90,9 @@ fn load_default_config_in(directory: &Path) -> anyhow::Result<Config> {
 fn load_config(path: &Path) -> anyhow::Result<Option<Config>> {
     match read_to_string(path) {
         Ok(contents) => {
-            let config = toml::from_str(&contents)
+            let config: Config = toml::from_str(&contents)
                 .with_context(|| format!("invalid config file {}", path.display()))?;
+            let config = config.with_default_versioning(default_versioning_for_path(path));
             info!("using rolling-plz config file {}", path.display());
             Ok(Some(config))
         }
@@ -169,6 +183,38 @@ mod tests {
             let config = load_default_config_in(temp_dir.path()).unwrap();
 
             assert_eq!(config.workspace.pr_branch_prefix.as_deref(), Some(expected));
+            let expected_versioning = if expected.contains("release-plz.toml") {
+                Versioning::Independent
+            } else {
+                Versioning::Rolling
+            };
+            assert_eq!(
+                config.default_versioning(),
+                expected_versioning,
+                "{expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn explicit_config_path_derives_default_versioning_from_basename() {
+        let temp_dir = tempdir().unwrap();
+        let cases = [
+            ("rolling-plz.toml", Versioning::Rolling),
+            (".rolling-plz.toml", Versioning::Rolling),
+            (".config/rolling-plz.toml", Versioning::Rolling),
+            ("custom.toml", Versioning::Rolling),
+            ("release-plz.toml", Versioning::Independent),
+            (".release-plz.toml", Versioning::Independent),
+            (".config/release-plz.toml", Versioning::Independent),
+        ];
+        for (rel_path, expected) in cases {
+            write_config(temp_dir.path(), rel_path, "[workspace]\n");
+            let config_path = ConfigPath {
+                path: Some(temp_dir.path().join(rel_path)),
+            };
+            let config = config_path.load().unwrap();
+            assert_eq!(config.default_versioning(), expected, "{rel_path}");
         }
     }
 

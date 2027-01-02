@@ -75,6 +75,16 @@ struct WorkspaceVersionContext<'a> {
     initial_workspace_version: Option<&'a Version>,
 }
 
+fn display_group_name(group: &str) -> &str {
+    if group == crate::DEFAULT_ROLLING_VERSION_GROUP {
+        "<default rolling>"
+    } else if group == crate::DEFAULT_LOCKSTEP_VERSION_GROUP {
+        "<default lockstep>"
+    } else {
+        group
+    }
+}
+
 fn workspace_version_and_members<'a>(
     local_manifest_path: &Utf8Path,
     workspace_packages: &'a [Package],
@@ -172,8 +182,7 @@ impl Updater<'_> {
             let group_has_release_commit = || {
                 self.req
                     .get_package_config(&p.name)
-                    .version_group
-                    .as_ref()
+                    .version_group()
                     .is_some_and(|group| version_groups_with_release_commit.contains(group))
             };
             if let Some(release_commits_regex) = self.req.release_commits()
@@ -252,7 +261,7 @@ impl Updater<'_> {
 
         for (pkg, diff) in packages_diffs {
             let pkg_config = self.req.get_package_config(&pkg.name);
-            if let Some(version_group) = pkg_config.version_group {
+            if let Some(version_group) = pkg_config.version_group().map(str::to_owned) {
                 let version_updater = pkg_config.generic.version_updater()?;
                 let next_pkg_ver = pkg.version.next_from_diff(diff, version_updater);
                 match version_groups.entry(version_group.clone()) {
@@ -283,7 +292,7 @@ impl Updater<'_> {
 
         for (pkg, _) in packages_diffs {
             let pkg_config = self.req.get_package_config(&pkg.name);
-            let version_group = pkg_config.version_group.as_deref();
+            let version_group = pkg_config.version_group();
             let rolling_group = pkg_config.rolling_version_group();
             anyhow::ensure!(
                 !(version_group.is_some() && rolling_group.is_some()),
@@ -300,15 +309,24 @@ impl Updater<'_> {
                     "`rolling_version_group` can't be empty for package `{}`.",
                     pkg.name
                 );
-                anyhow::ensure!(
-                    !workspace_version_pkgs.contains(pkg.name.as_str()),
-                    "Package `{}` belongs to `rolling_version_group` `{group}` and inherits \
-                    `workspace.package.version` (`version.workspace = true`). Rolling version \
-                    groups keep untouched packages at their existing version, so set an explicit \
-                    `version` in `{}` instead.",
-                    pkg.name,
-                    pkg.manifest_path
-                );
+                if workspace_version_pkgs.contains(pkg.name.as_str()) {
+                    let mode_desc = if group == crate::DEFAULT_ROLLING_VERSION_GROUP {
+                        "uses rolling versioning".to_string()
+                    } else {
+                        format!("belongs to `rolling_version_group` `{group}`")
+                    };
+                    anyhow::bail!(
+                        "Package `{}` {mode_desc} and inherits `workspace.package.version` \
+                        (`version.workspace = true`). Rolling versioning keeps untouched packages \
+                        at their last released version, so each releasable crate needs an explicit \
+                        `version` in `{}`.\n\
+                        Hint: run `rolling-plz adopt` to migrate `version.workspace = true` to \
+                        explicit per-crate versions, or set `versioning = \"lockstep\"` or \
+                        `versioning = \"independent\"` in `rolling-plz.toml`.",
+                        pkg.name,
+                        pkg.manifest_path
+                    );
+                }
                 rolling_group_names.insert(group.to_string());
             }
         }
@@ -318,7 +336,8 @@ impl Updater<'_> {
             .next()
         {
             anyhow::bail!(
-                "Group `{group}` cannot be used as both `version_group` and `rolling_version_group`."
+                "Group `{}` cannot be used as both `version_group` and `rolling_version_group`.",
+                display_group_name(group)
             );
         }
 
@@ -384,7 +403,10 @@ impl Updater<'_> {
                 continue;
             }
             let group = rolling_groups.get_mut(group_name).with_context(|| {
-                format!("failed to retrieve rolling version group {group_name}")
+                format!(
+                    "failed to retrieve rolling version group {}",
+                    display_group_name(group_name)
+                )
             })?;
             let version_updater = pkg_config.generic.version_updater()?;
             let candidate = group.anchor.next_from_diff(diff, version_updater);
@@ -444,7 +466,10 @@ impl Updater<'_> {
         rolling_groups: &HashMap<String, RollingVersionGroup>,
     ) -> anyhow::Result<Option<Version>> {
         let group = rolling_groups.get(rolling_group_name).with_context(|| {
-            format!("failed to retrieve rolling version group {rolling_group_name}")
+            format!(
+                "failed to retrieve rolling version group {}",
+                display_group_name(rolling_group_name)
+            )
         })?;
         let pkg_config = self.req.get_package_config(&p.name);
         let version_updater = pkg_config.generic.version_updater()?;
@@ -479,9 +504,12 @@ impl Updater<'_> {
         planned_updates: &mut [PlannedUpdate<'_>],
         changed_packages: &mut [(&Package, Version)],
     ) -> anyhow::Result<Version> {
-        let group = rolling_groups
-            .get_mut(group_name)
-            .with_context(|| format!("failed to retrieve rolling version group {group_name}"))?;
+        let group = rolling_groups.get_mut(group_name).with_context(|| {
+            format!(
+                "failed to retrieve rolling version group {}",
+                display_group_name(group_name)
+            )
+        })?;
         if let Some(target) = &group.next_version {
             return Ok(target.clone());
         }
@@ -520,10 +548,10 @@ impl Updater<'_> {
         if let Some(release_commits_regex) = self.req.release_commits() {
             for (pkg, diff) in packages_diffs {
                 let pkg_config = self.req.get_package_config(&pkg.name);
-                if let Some(version_group) = pkg_config.version_group
+                if let Some(version_group) = pkg_config.version_group()
                     && diff.any_commit_matches(release_commits_regex)
                 {
-                    groups.insert(version_group);
+                    groups.insert(version_group.to_owned());
                 }
             }
         }
@@ -1234,11 +1262,14 @@ impl Updater<'_> {
                 max_workspace_version.clone()
             }
             _ => {
-                if let Some(version_group) = pkg_config.version_group {
+                if let Some(version_group) = pkg_config.version_group() {
                     version_groups
-                        .get(&version_group)
+                        .get(version_group)
                         .with_context(|| {
-                            format!("failed to retrieve version for version group {version_group}")
+                            format!(
+                                "failed to retrieve version for version group {}",
+                                display_group_name(version_group)
+                            )
                         })?
                         .clone()
                 } else {

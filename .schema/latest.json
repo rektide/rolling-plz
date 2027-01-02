@@ -72,7 +72,8 @@
         "repo_url": null,
         "rolling_version_group": null,
         "semver_check": null,
-        "semver_check_features": null
+        "semver_check_features": null,
+        "versioning": null
       }
     }
   },
@@ -509,6 +510,18 @@
             "string",
             "null"
           ]
+        },
+        "versioning": {
+          "title": "Versioning",
+          "description": "Versioning policy for the workspace or package:\n- `rolling`: share one release sequence, publishing only changed packages and their dependents.\n  Default for `rolling-plz.toml` (and when no config file is found).\n- `independent`: version and release each package independently (classic `release-plz` behavior).\n  Default for `release-plz.toml`.\n- `lockstep`: keep packages at the same version (equivalent to a shared `version_group`).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Versioning"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -569,6 +582,29 @@
       },
       "required": [
         "pattern"
+      ]
+    },
+    "Versioning": {
+      "description": "Versioning policy for a workspace or package.",
+      "oneOf": [
+        {
+          "title": "Rolling",
+          "description": "Share one release sequence across the workspace (or named `rolling_version_group`),\npublishing only changed packages and their dependents.",
+          "type": "string",
+          "const": "rolling"
+        },
+        {
+          "title": "Independent",
+          "description": "Version and release each package independently (classic `release-plz` behavior).",
+          "type": "string",
+          "const": "independent"
+        },
+        {
+          "title": "Lockstep",
+          "description": "Keep packages at the same version (either workspace-wide or via named `version_group`).",
+          "type": "string",
+          "const": "lockstep"
+        }
       ]
     },
     "Workspace": {
@@ -903,6 +939,18 @@
             }
           },
           "minItems": 1
+        },
+        "versioning": {
+          "title": "Versioning",
+          "description": "Versioning policy for the workspace or package:\n- `rolling`: share one release sequence, publishing only changed packages and their dependents.\n  Default for `rolling-plz.toml` (and when no config file is found).\n- `independent`: version and release each package independently (classic `release-plz` behavior).\n  Default for `release-plz.toml`.\n- `lockstep`: keep packages at the same version (equivalent to a shared `version_group`).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Versioning"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false

@@ -1,3 +1,4 @@
+mod adopt;
 mod changelog;
 mod completion_test;
 mod download;

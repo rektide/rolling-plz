@@ -1,6 +1,20 @@
 use cargo_metadata::camino::Utf8PathBuf;
 use next_version::VersionUpdater;
 
+/// Internal sentinel group identifier for packages using the implicit workspace
+/// default rolling group (`versioning = "rolling"` without a named
+/// `rolling_version_group`).
+///
+/// Uses a leading NUL byte so it cannot collide with any user-authored group name.
+pub const DEFAULT_ROLLING_VERSION_GROUP: &str = "\0rolling-plz:default-rolling";
+
+/// Internal sentinel group identifier for packages using the implicit workspace
+/// default lockstep group (`versioning = "lockstep"` without a named
+/// `version_group`).
+///
+/// Uses a leading NUL byte so it cannot collide with any user-authored group name.
+pub const DEFAULT_LOCKSTEP_VERSION_GROUP: &str = "\0rolling-plz:default-lockstep";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use]
 pub struct UpdateConfig {
@@ -52,6 +66,11 @@ pub struct UpdateConfig {
     /// Members must declare their own versions and cannot also use
     /// [`PackageUpdateConfig::version_group`].
     pub rolling_version_group: Option<String>,
+    /// A lockstep group of packages that share the same version.
+    ///
+    /// Applied as the default lockstep group when no package-specific `version_group`
+    /// is configured (for example via workspace `versioning = "lockstep"`).
+    pub version_group: Option<String>,
 }
 
 /// Package-specific config
@@ -67,10 +86,11 @@ pub struct PackageUpdateConfig {
 
 impl From<UpdateConfig> for PackageUpdateConfig {
     fn from(config: UpdateConfig) -> Self {
+        let version_group = config.version_group.clone();
         Self {
             generic: config,
             changelog_include: vec![],
-            version_group: None,
+            version_group,
         }
     }
 }
@@ -115,6 +135,13 @@ impl PackageUpdateConfig {
     pub fn rolling_version_group(&self) -> Option<&str> {
         self.generic.rolling_version_group.as_deref()
     }
+
+    #[must_use]
+    pub fn version_group(&self) -> Option<&str> {
+        self.version_group
+            .as_deref()
+            .or(self.generic.version_group.as_deref())
+    }
 }
 
 impl Default for UpdateConfig {
@@ -134,6 +161,7 @@ impl Default for UpdateConfig {
             publish_all_features: false,
             semver_check_features: None,
             rolling_version_group: None,
+            version_group: None,
         }
     }
 }
@@ -171,6 +199,14 @@ impl UpdateConfig {
     pub fn with_rolling_version_group(self, rolling_version_group: impl Into<String>) -> Self {
         Self {
             rolling_version_group: Some(rolling_version_group.into()),
+            ..self
+        }
+    }
+
+    /// Join a lockstep [version group](Self::version_group) by name.
+    pub fn with_version_group(self, version_group: impl Into<String>) -> Self {
+        Self {
+            version_group: Some(version_group.into()),
             ..self
         }
     }

@@ -1,4 +1,5 @@
-mod config_path;
+mod adopt;
+pub(crate) mod config_path;
 mod generate_completions;
 mod git_forge;
 mod init;
@@ -9,6 +10,7 @@ pub(crate) mod repo_command;
 mod set_version;
 mod update;
 
+use adopt::Adopt;
 use anyhow::bail;
 use clap::{
     ValueEnum,
@@ -33,8 +35,9 @@ const HELP_STYLES: Styles = Styles::styled()
 
 /// Automate Rust workspace releases with rolling-plz, a fork of release-plz.
 ///
-/// Set `rolling_version_group` in rolling-plz.toml to share one version sequence.
-/// Only changed crates and their dependents in the group take the new version.
+/// Rolling versioning is enabled by default: crates share one version sequence and only
+/// changed crates and their dependents take the new version. Use `rolling-plz adopt` to
+/// migrate a workspace using `version.workspace = true`.
 ///
 /// See <https://github.com/rektide/rolling-plz> for more information.
 #[derive(clap::Parser, Debug)]
@@ -91,6 +94,12 @@ pub enum Command {
     /// Write the JSON schema of the rolling-plz.toml / release-plz.toml configuration
     /// to .schema/latest.json
     GenerateSchema,
+    /// Adopt a Cargo workspace for rolling versioning.
+    ///
+    /// Rewrites `version.workspace = true` to explicit per-crate versions, adds caret
+    /// version requirements to internal normal and build path dependencies, and creates
+    /// a minimal `rolling-plz.toml` if no config file exists.
+    Adopt(Adopt),
     /// Initialize rolling-plz for the current GitHub repository.
     ///
     /// Stores the necessary tokens in the GitHub repository secrets and generates the

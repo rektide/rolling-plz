@@ -13,7 +13,10 @@ See the [worked example](https://github.com/rektide/rolling-plz#how-rolling-rele
 
 Add the package with `cargo add rolling-plz-core`. In Rust, import it as `rolling_plz_core`.
 
-Use `UpdateConfig::with_rolling_version_group` to set the group for the workspace.
+Use `UpdateConfig::with_rolling_version_group` (with a named group or
+`rolling_plz_core::DEFAULT_ROLLING_VERSION_GROUP`) to configure rolling releases, or
+`UpdateConfig::with_version_group` (with a named group or
+`rolling_plz_core::DEFAULT_LOCKSTEP_VERSION_GROUP`) for lockstep releases.
 `next_versions` calculates a plan without editing your checkout. This example uses
 `cargo_metadata` 0.23 and `anyhow`. Call `preview` from a Tokio runtime at the workspace root.
 
@@ -32,8 +35,11 @@ async fn preview() -> anyhow::Result<()> {
 ```
 
 Each participating crate must declare its own version in `Cargo.toml`. Use
-`UpdateRequest::with_package_config` to group selected crates instead.
-Call `update(&request).await` to write the manifest, lockfile and changelog changes.
+`rolling_plz_core::adopt::plan_adopt_workspace` to migrate `version.workspace = true`
+to explicit per-crate versions and add caret requirements to internal normal/build
+path dependencies. Use `UpdateRequest::with_package_config` to group selected crates
+instead. Call `update(&request).await` to write the manifest, lockfile and changelog
+changes.
 
 ## Jujutsu (`jj`) workspaces and fork remotes
 

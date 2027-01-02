@@ -5,6 +5,28 @@
 
 ## [Unreleased]
 
+## [0.2.0](https://github.com/rektide/rolling-plz/compare/rolling-plz-v0.1.2...rolling-plz-v0.2.0) - 2027-01-02
+
+### Added
+
+- Add `[workspace]` and `[[package]]` `versioning` policy (`"rolling"`, `"independent"`,
+  `"lockstep"`) orthogonal to named `rolling_version_group` and `version_group` settings.
+- Derive the default workspace versioning policy from the config filename: `rolling-plz.toml`,
+  `.rolling-plz.toml`, `.config/rolling-plz.toml`, and zero-config runs default to `"rolling"`,
+  while `release-plz.toml`, `.release-plz.toml`, and `.config/release-plz.toml` (including via
+  `--config`) default to `"independent"` for drop-in compatibility.
+- Add `rolling-plz adopt` (`--manifest-path`, `--dry-run`, `--git-only`) to migrate
+  `version.workspace = true` to explicit per-crate versions, add caret `version` requirements
+  to internal normal/build workspace path dependencies (leaving path-only dev-dependencies
+  untouched), create minimal `rolling-plz.toml`, and print `previous -> current` change receipts.
+- Reuse the workspace adoption planner inside `rolling-plz init` when initializing a workspace.
+
+### Changed
+
+- Improve the `version.workspace = true` error diagnostic in rolling mode to explain why
+  per-crate versions are required and point to `rolling-plz adopt` or `versioning = "lockstep"`
+  / `"independent"`.
+
 ## [0.1.2](https://github.com/rektide/rolling-plz/compare/rolling-plz-v0.1.1...rolling-plz-v0.1.2) - 2026-12-30
 
 ### Fixed

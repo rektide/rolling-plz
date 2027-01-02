@@ -5,6 +5,22 @@
 
 ## [Unreleased]
 
+## [0.2.0](https://github.com/rektide/rolling-plz/compare/rolling-plz-core-v0.1.2...rolling-plz-core-v0.2.0) - 2027-01-02
+
+### Added
+
+- Export `DEFAULT_ROLLING_VERSION_GROUP` and `DEFAULT_LOCKSTEP_VERSION_GROUP` sentinel group
+  identifiers, add `UpdateConfig::version_group` / `UpdateConfig::with_version_group`, and
+  add `PackageUpdateConfig::version_group()`.
+- Add `rolling_plz_core::adopt` (`plan_adopt_workspace`, `WorkspaceAdoptPlan`,
+  `ManifestAdoption`, `ManifestFieldChange`) to plan and apply `version.workspace = true`
+  migration and caret internal normal/build path dependency requirements.
+
+### Changed
+
+- Improve the `version.workspace = true` diagnostic in rolling mode to point to
+  `rolling-plz adopt` and `versioning = "lockstep"` / `"independent"`.
+
 ## [0.1.2](https://github.com/rektide/rolling-plz/compare/rolling-plz-core-v0.1.1...rolling-plz-core-v0.1.2) - 2026-12-30
 
 ### Fixed
